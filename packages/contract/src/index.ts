@@ -3,3 +3,4 @@
 
 export * as GloamCredential from './managed/credential/contract/index.js';
 export * from './witnesses.js';
+export * from './client.js';

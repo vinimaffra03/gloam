@@ -3,25 +3,28 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import type { CredentialBackend } from './backend';
 import { MockCredentialBackend } from './mockBackend';
+import { MidnightCredentialBackend } from './midnightBackend';
 
 const CredentialBackendContext = createContext<CredentialBackend | null>(null);
 
 interface ProviderProps {
-  /**
-   * The backend to expose. Omit for the seeded mock (Fase 2). At Fase 3 pass a
-   * real Midnight-backed implementation here — no screen changes required.
-   */
+  /** Explicit backend override; otherwise chosen by NEXT_PUBLIC_GLOAM_MODE. */
   backend?: CredentialBackend;
   children: ReactNode;
 }
 
+// 'localnet' → real chain via dev-holder routes; anything else → seeded mock.
+function backendFromEnv(): CredentialBackend {
+  if (process.env.NEXT_PUBLIC_GLOAM_MODE === 'localnet') {
+    return new MidnightCredentialBackend();
+  }
+  const mock = new MockCredentialBackend();
+  mock.seedDemoData();
+  return mock;
+}
+
 export function CredentialBackendProvider({ backend, children }: ProviderProps) {
-  const value = useMemo<CredentialBackend>(() => {
-    if (backend) return backend;
-    const mock = new MockCredentialBackend();
-    mock.seedDemoData();
-    return mock;
-  }, [backend]);
+  const value = useMemo<CredentialBackend>(() => backend ?? backendFromEnv(), [backend]);
 
   return (
     <CredentialBackendContext.Provider value={value}>{children}</CredentialBackendContext.Provider>

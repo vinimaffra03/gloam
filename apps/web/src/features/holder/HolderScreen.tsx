@@ -8,7 +8,7 @@ import { BelowThresholdError, NoAttestationError, ProofReplayError } from '@gloa
 type Status =
   | { kind: 'idle' }
   | { kind: 'loading' }
-  | { kind: 'proved'; threshold: bigint }
+  | { kind: 'proved'; threshold: bigint; holderKey: string }
   | { kind: 'rejected'; message: string }
   | { kind: 'error'; message: string };
 
@@ -32,8 +32,8 @@ export function HolderScreen() {
     }
     setStatus({ kind: 'loading' });
     try {
-      await backend.proveAtLeast(holderRef, p, t);
-      setStatus({ kind: 'proved', threshold: t });
+      const result = await backend.proveAtLeast(holderRef, p, t);
+      setStatus({ kind: 'proved', threshold: t, holderKey: result.holderKey });
     } catch (err) {
       if (err instanceof BelowThresholdError) {
         setStatus({ kind: 'rejected', message: 'A renda atestada não alcança esse limiar. (Nada sobre o valor real foi revelado.)' });
@@ -77,7 +77,7 @@ export function HolderScreen() {
             onChange={(e) => setPin(e.target.value)} autoComplete="off" />
         </div>
         <button className="btn" type="submit" disabled={loading}>
-          {loading ? (<><span className="spinner" /> Gerando prova</>) : <>Gerar prova ZK</>}
+          {loading ? (<><span className="spinner" /> Gerando prova ZK… pode levar até 1 min</>) : <>Gerar prova ZK</>}
         </button>
       </form>
 
@@ -87,6 +87,16 @@ export function HolderScreen() {
           <div className="result-body">
             Provado: <strong>renda ≥ {formatAmount(status.threshold)}</strong>. Seu salário real permaneceu{' '}
             <strong>privado</strong> — o verificador só verá o limiar.
+          </div>
+          <div className="holder-key">
+            <span className="k">Sua chave pública (compartilhe com o verificador)</span>
+            <code
+              className="key-code"
+              title="Clique para copiar"
+              onClick={() => { void navigator.clipboard?.writeText(status.holderKey); }}
+            >
+              {status.holderKey}
+            </code>
           </div>
         </div>
       )}

@@ -10,18 +10,31 @@
 // Domain errors (BelowThresholdError, NoAttestationError, ProofReplayError,
 // InvalidThresholdError) come from @gloam/domain — the single source of truth.
 
+/** Result of a successful proof: the public key verifiers use to look it up. */
+export interface ProveResult {
+  /** Holder's derived public key (hex). Share it with verifiers — it is public. */
+  holderKey: string;
+}
+
 export interface CredentialBackend {
+  /** Human label for the mode badge (e.g. "demo · mock", "localnet · on-chain"). */
+  readonly modeLabel: string;
+
   /** Issuer attests a holder's private attribute value. Never returned by any getter. */
   attest(holderRef: string, pin: number, value: bigint): Promise<void>;
 
   /**
    * Holder proves their attested value is at least `threshold`.
-   * On success the public record becomes `max(prior, threshold)`.
-   * Rejects (revealing nothing about the value) when `threshold > value`,
-   * when no attestation exists, or on replay of the same (holder, threshold).
+   * On success the public record becomes `max(prior, threshold)` and the
+   * holder's public lookup key is returned. Rejects (revealing nothing about
+   * the value) when `threshold > value`, when no attestation exists, or on
+   * replay of the same (holder, threshold).
    */
-  proveAtLeast(holderRef: string, pin: number, threshold: bigint): Promise<void>;
+  proveAtLeast(holderRef: string, pin: number, threshold: bigint): Promise<ProveResult>;
 
-  /** Verifier-facing read: the highest proven threshold, or null. Never the value. */
-  getProvenThreshold(holderRef: string): Promise<bigint | null>;
+  /**
+   * Verifier-facing read: the highest proven threshold, or null. Never the value.
+   * Mock mode accepts the holder name; on-chain modes take the holder key (hex).
+   */
+  getProvenThreshold(holderRefOrKey: string): Promise<bigint | null>;
 }

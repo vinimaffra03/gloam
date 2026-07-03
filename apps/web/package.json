@@ -12,10 +12,12 @@
     "lint": "eslint src vitest.config.ts next.config.mjs"
   },
   "dependencies": {
+    "@gloam/contract": "workspace:*",
     "@gloam/domain": "workspace:*",
     "next": "^15.1.6",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "zod": "^3.23.8"
   },
   "devDependencies": {
     "@types/node": "^25.0.1",
