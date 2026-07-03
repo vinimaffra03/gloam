@@ -75,6 +75,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@gloam/contract':
+        specifier: workspace:*
+        version: link:../../packages/contract
       '@gloam/domain':
         specifier: workspace:*
         version: link:../../packages/domain
@@ -87,6 +90,9 @@ importers:
       react-dom:
         specifier: ^19.0.0
         version: 19.2.7(react@19.2.7)
+      zod:
+        specifier: ^3.23.8
+        version: 3.25.76
     devDependencies:
       '@types/node':
         specifier: ^25.0.1

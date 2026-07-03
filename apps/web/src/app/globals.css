@@ -50,6 +50,29 @@ html, body {
   border-radius: 999px;
   padding: 3px 9px;
 }
+.demo-badge.live {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.holder-key { margin-top: 12px; }
+.holder-key .k {
+  display: block;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-bottom: 5px;
+}
+.key-code {
+  display: block;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  word-break: break-all;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 8px 10px;
+  cursor: copy;
+}
 .tagline {
   color: var(--text-muted);
   font-size: 14px;

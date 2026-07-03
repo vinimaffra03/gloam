@@ -45,7 +45,9 @@ export function VerifierScreen() {
       <form onSubmit={onSubmit}>
         <div className="field">
           <label htmlFor="ve-holder">Identidade do titular</label>
-          <input id="ve-holder" className="input" placeholder="ex.: Ana Souza" list={provers.length ? 'provers' : undefined}
+          <input id="ve-holder" className="input"
+            placeholder={mock ? 'ex.: Ana Souza' : 'chave pública do titular (hex)'}
+            list={provers.length ? 'provers' : undefined}
             value={holderRef} onChange={(e) => setHolderRef(e.target.value)} autoComplete="off" />
           {provers.length > 0 && (
             <datalist id="provers">{provers.map((h) => <option key={h} value={h} />)}</datalist>

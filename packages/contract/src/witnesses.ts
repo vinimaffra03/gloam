@@ -26,15 +26,25 @@ export type GloamPrivateState = {
 // 2^248 — used to reduce the BLS12-381 challenge hash into Jubjub's scalar field.
 const TWO_248 = 452312848583266388373324160190187140051835877600158453279131187530910662656n;
 
+// Browser-safe env access: the fallbacks below are CLI/localnet-only, but this
+// module is also bundled for the browser, where `process` may not exist.
+function envVar(name: string): string | undefined {
+  return typeof process === 'undefined' ? undefined : process.env?.[name];
+}
+
 function secretFromHex(hex: string): Uint8Array {
   if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
     throw new Error('GLOAM_USER_SECRET_HEX must be exactly 32 bytes encoded as 64 hex characters');
   }
-  return Uint8Array.from(Buffer.from(hex, 'hex'));
+  const bytes = new Uint8Array(32);
+  for (let i = 0; i < 32; i += 1) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
 }
 
 function bigintFromEnv(name: string): bigint | undefined {
-  const value = process.env[name];
+  const value = envVar(name);
   if (!value) return undefined;
   if (!/^\d+$/.test(value)) {
     throw new Error(`${name} must be a non-negative decimal integer string`);
@@ -55,7 +65,7 @@ function userSecretFromStateOrEnv(privateState: Partial<GloamPrivateState> | und
     return privateState.userSecretKey;
   }
 
-  const envSecret = process.env.GLOAM_USER_SECRET_HEX;
+  const envSecret = envVar('GLOAM_USER_SECRET_HEX');
   if (envSecret) {
     return secretFromHex(envSecret);
   }

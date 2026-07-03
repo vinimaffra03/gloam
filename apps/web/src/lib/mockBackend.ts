@@ -8,7 +8,7 @@ import {
   NoAttestationError,
   ProofReplayError,
 } from '@gloam/domain';
-import type { CredentialBackend } from './backend';
+import type { CredentialBackend, ProveResult } from './backend';
 
 /** Private, issuer-attested record. Never exposed outside this module. */
 interface PrivateAttestation {
@@ -22,6 +22,8 @@ function identityKey(holderRef: string, pin: number): string {
 }
 
 export class MockCredentialBackend implements CredentialBackend {
+  readonly modeLabel = 'demo · mock';
+
   // PRIVATE state — analogous to the prover's private state on Midnight.
   readonly #attestations = new Map<string, PrivateAttestation>();
   // PUBLIC ledger state — analogous to `provenThreshold` on-chain.
@@ -39,7 +41,7 @@ export class MockCredentialBackend implements CredentialBackend {
     this.#attestations.set(identityKey(ref, pin), { holderRef: ref, value });
   }
 
-  async proveAtLeast(holderRef: string, pin: number, threshold: bigint): Promise<void> {
+  async proveAtLeast(holderRef: string, pin: number, threshold: bigint): Promise<ProveResult> {
     await this.#delay();
     const bound = Threshold.of(threshold); // throws InvalidThresholdError if <= 0
 
@@ -55,6 +57,9 @@ export class MockCredentialBackend implements CredentialBackend {
 
     const prior = this.#provenThreshold.get(attestation.holderRef) ?? 0n;
     this.#provenThreshold.set(attestation.holderRef, threshold > prior ? threshold : prior);
+
+    // In mock mode the lookup key is simply the holder ref.
+    return { holderKey: attestation.holderRef };
   }
 
   async getProvenThreshold(holderRef: string): Promise<bigint | null> {

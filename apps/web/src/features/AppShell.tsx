@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useCredentialBackend } from '@/lib/CredentialBackendContext';
 import { IssuerScreen } from './issuer/IssuerScreen';
 import { HolderScreen } from './holder/HolderScreen';
 import { VerifierScreen } from './verifier/VerifierScreen';
@@ -8,13 +9,15 @@ import { VerifierScreen } from './verifier/VerifierScreen';
 type Tab = 'issuer' | 'holder' | 'verifier';
 
 export function AppShell() {
+  const backend = useCredentialBackend();
   const [tab, setTab] = useState<Tab>('issuer');
+  const onChain = backend.modeLabel.includes('on-chain');
 
   return (
     <div className="app">
       <header className="app-header">
         <div className="brand">◐ Gloam</div>
-        <span className="demo-badge">demo · mock</span>
+        <span className={onChain ? 'demo-badge live' : 'demo-badge'}>{backend.modeLabel}</span>
       </header>
       <p className="tagline">Prove um fato — revelando só o fato. Credenciais privadas no Midnight.</p>
 
