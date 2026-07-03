@@ -1,0 +1,71 @@
+# Privacy Model
+
+Gloam is a selective-disclosure credential system for Midnight. An issuer signs a
+private fact about a holder, the holder proves a predicate over that fact, and a
+verifier checks the public result without learning the underlying value.
+
+The first credential is proof of income, but the primitive is deliberately more
+general: `value >= threshold` over an issuer-attested private attribute.
+
+## Threat Model
+
+Gloam protects the holder's underlying attribute value from verifiers, public
+ledger observers, and the issuer service after issuance. The verifier should
+learn only the disclosed predicate, such as "income is at least 5000".
+
+The issuer is trusted for the truth of the attested fact in the MVP. A dishonest
+issuer can sign a false value; Midnight proves that a signed private value
+satisfied the predicate, not that the real-world payroll source was honest.
+Multi-issuer attestations and policy thresholds are future hardening paths.
+
+The holder controls the private state and generates proofs client-side. The API
+must never receive the private value for proof generation.
+
+## Public Data
+
+The following data may be public:
+
+- Issuer/provider public key or provider identifier.
+- The holder-derived public reference used for the proven claim.
+- The disclosed threshold or predicate result.
+- Nullifiers and replay-protection markers.
+- Contract addresses, transaction metadata, and other chain-visible state.
+
+## Private Data
+
+The following data must stay private:
+
+- The raw credential value, such as exact income.
+- Issuer signature material before it is consumed by the circuit.
+- Holder secret material, PIN-derived witness inputs, and local private state.
+- Issuer private signing key (`PROVIDER_KEY_FILE`, default `.provider-key.json`).
+
+## Invariants
+
+- Proof generation is client-side. The Nest API is issuer-only; it signs
+  attestations and exposes public verification data, but does not prove.
+- The Compact circuit verifies the issuer signature in-circuit before accepting
+  a claim.
+- The ledger records only the disclosed predicate surface, not the underlying
+  value.
+- Replays are blocked by nullifiers.
+- For repeated proofs, the public bound is monotonic: the highest proven
+  threshold is kept instead of lowering the claim.
+- `@gloam/domain` remains framework-free and cannot import Next, Nest, React,
+  Compact runtime, or app infrastructure.
+
+## Current Demo Boundary
+
+The web app currently uses `MockCredentialBackend`, which mirrors the contract's
+observable semantics for grant demos and local development. Until Docker,
+localnet, a proof server, and the DApp connector are wired in, the demo is not a
+real Midnight testnet proof.
+
+The real integration point is intentionally narrow: replace the mock backend with
+`MidnightCredentialBackend`, keeping proof generation in the holder client.
+
+## Key Management
+
+`.provider-key.json` is demo-grade persistence for the issuer secret and is
+gitignored. Production signing must move to authenticated issuer workflows with
+managed key storage such as an HSM or equivalent custody layer.

@@ -1,0 +1,6 @@
+node_modules/
+dist/
+# Generated ZK artifacts: bindings (managed/**/contract, compiler) ARE committed;
+# the large proving/verifier keys + ZK IR are regenerated via `pnpm compact`.
+src/managed/**/keys/
+src/managed/**/zkir/

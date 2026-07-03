@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Enable pnpm
+        run: corepack enable
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint boundaries
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm -r test
+
+      - name: Build web
+        run: pnpm --filter @gloam/web build
+
+      - name: Build packages from generated Compact bindings
+        run: pnpm build
+
+      # The Compact compiler is installed in the Midnight WSL/toolchain image,
+      # not from npm. Before deploy/testnet work, run this locally or in a
+      # Midnight-enabled CI image:
+      #   pnpm --filter @gloam/contract compact

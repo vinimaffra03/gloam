@@ -1,0 +1,28 @@
+{
+  "name": "gloam",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Gloam - selective-disclosure private credentials on Midnight.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@9.12.3",
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint .",
+    "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm --filter @gloam/web build",
+    "contract:compile": "pnpm --filter @gloam/contract compact",
+    "localnet:e2e": "node scripts/localnet-e2e.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.6.0",
+    "eslint-plugin-boundaries": "^6.0.2",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.62.1"
+  }
+}
