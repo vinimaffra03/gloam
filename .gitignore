@@ -1,0 +1,38 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# builds
+dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+
+# env & secrets — NEVER commit
+.env
+.env.local
+.env.*.local
+.provider-key.json
+*.provider-key.json
+
+# runtime private state (holder witness data from wallet-cli / e2e runs)
+midnight-level-db/
+**/midnight-level-db/
+
+# logs / temp
+*.log
+logs/
+coverage/
+reports/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Compact generated ZK artifacts.
+# We COMMIT the JS/TS bindings (managed/**/contract, managed/**/compiler) so the
+# repo builds without the Compact compiler, but IGNORE the large proving/verifier
+# keys and ZK IR (regenerate with `pnpm --filter @gloam/contract compact`).
+packages/contract/src/managed/**/keys/
+packages/contract/src/managed/**/zkir/
