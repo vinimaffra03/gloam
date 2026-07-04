@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// Gloam testnet (preprod) deploy runbook, automated.
+// Gloam testnet (preprod) deploy runbook, automated. EXPERIMENTAL:
+// midnight-wallet-cli currently OOMs syncing wallet state on remote networks;
+// an SDK-based deployer (wallet-sdk) is in progress to replace this script.
 //
 // Prereqs:
 //   1. Wallet `gloam-dev` funded with tNIGHT on preprod (faucet:
@@ -12,6 +14,7 @@
 // Prints the new contract address + the .env.local lines to switch to preprod.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -73,7 +76,7 @@ function lastJson(output) {
 
 const env = parseDotEnv(join(root, '.env.local'));
 const wallet = env.MIDNIGHT_WALLET ?? 'gloam-dev';
-const secretFile = env.GLOAM_USER_SECRET_FILE ?? 'C:/Users/vinic/.midnight/gloam-user-secret.hex';
+const secretFile = env.GLOAM_USER_SECRET_FILE ?? join(homedir(), '.midnight', 'gloam-user-secret.hex');
 const providerKeyFile = env.PROVIDER_KEY_FILE;
 if (!providerKeyFile) throw new Error('PROVIDER_KEY_FILE missing in .env.local');
 

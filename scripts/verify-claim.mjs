@@ -8,6 +8,7 @@
 //   node scripts/verify-claim.mjs <holderKeyHex>  # verifies an arbitrary holder key
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 
@@ -50,7 +51,7 @@ const network = env.MIDNIGHT_NETWORK ?? 'undeployed';
 let holderKeyHex = process.argv[2];
 if (!holderKeyHex) {
   // Demo default: derive the localnet demo holder from the local secret file.
-  const secretFile = env.GLOAM_USER_SECRET_FILE ?? 'C:/Users/vinic/.midnight/gloam-user-secret.hex';
+  const secretFile = env.GLOAM_USER_SECRET_FILE ?? join(homedir(), '.midnight', 'gloam-user-secret.hex');
   const secretHex = readFileSync(secretFile, 'utf8').trim();
   const secret = hexToBytes32(secretHex);
   const pin = BigInt(process.env.GLOAM_E2E_PIN ?? '4321');

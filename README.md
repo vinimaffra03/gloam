@@ -2,7 +2,7 @@
 
 **Private credentials, provable on demand — built on [Midnight](https://midnight.network).**
 
-[![CI](https://img.shields.io/badge/CI-lint%20·%20typecheck%20·%2028%20tests%20·%20build-3fbf87)](./.github/workflows/ci.yml)
+[![CI](https://github.com/vinimaffra03/gloam/actions/workflows/ci.yml/badge.svg)](https://github.com/vinimaffra03/gloam/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](./LICENSE)
 [![Midnight](https://img.shields.io/badge/Midnight-Compact%200.23%20·%20midnight--js%204.1-8b7bf0)](https://docs.midnight.network)
 [![Status](https://img.shields.io/badge/proofs-real%20ZK%20on%20localnet-3fbf87)](#whats-real-today)
@@ -51,7 +51,8 @@ Enforced by the Compact circuit (see [PRIVACY.md](./PRIVACY.md) for the full mod
 
 - The income value lives in **witness/private state** and never reaches the ledger or any transaction.
 - The issuer's Schnorr/Jubjub signature is verified **inside the ZK circuit** — no self-attested income.
-- Holder identity is **witness-derived and PIN-rotatable**, unlinkable from the wallet key.
+- Holder identity is **witness-derived and PIN-scoped** — rotating the PIN yields a fresh,
+  unlinkable identity — and is never the wallet key.
 - **Nullifiers** block proof replay; the public record keeps only the **highest proven bound**.
 - Proofs are generated **client-side** (holder's machine / browser). The issuer API never proves.
 

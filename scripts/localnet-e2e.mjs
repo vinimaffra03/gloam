@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -11,7 +12,7 @@ const root = join(__dirname, '..');
 const contractDir = join(root, 'packages', 'contract');
 const apiMain = join(root, 'apps', 'api', 'dist', 'main.js');
 const envFile = join(root, '.env.local');
-const defaultSecretFile = 'C:/Users/vinic/.midnight/gloam-user-secret.hex';
+const defaultSecretFile = join(homedir(), '.midnight', 'gloam-user-secret.hex');
 const contractRequire = createRequire(join(contractDir, 'package.json'));
 const { CompactTypeBytes, transientHash } = await import(
   pathToFileURL(contractRequire.resolve('@midnight-ntwrk/compact-runtime')).href
