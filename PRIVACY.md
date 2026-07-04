@@ -56,13 +56,22 @@ The following data must stay private:
 
 ## Current Demo Boundary
 
-The web app currently uses `MockCredentialBackend`, which mirrors the contract's
-observable semantics for grant demos and local development. Until Docker,
-localnet, a proof server, and the DApp connector are wired in, the demo is not a
-real Midnight testnet proof.
+The web app ships three backends behind one seam (`CredentialBackend`):
 
-The real integration point is intentionally narrow: replace the mock backend with
-`MidnightCredentialBackend`, keeping proof generation in the holder client.
+- `mock` — in-memory replica of the contract semantics (no chain).
+- `localnet` — REAL ZK proofs on the local Midnight network via a dev-holder
+  agent that runs on the holder's own machine. Witness data is passed only to
+  the local prover process; the issuer API still never sees it. This mode is
+  guarded to `network=undeployed` and refuses to run against remote networks,
+  because a hosted "prove for me" server would break the privacy model.
+- `lace` — the production path: the proof is generated in the holder's browser
+  via the Lace wallet connector and the proof server the wallet configures.
+  Holder secret and attestation live in browser storage (demo-grade; a product
+  would gate them behind encrypted storage/passkeys).
+
+Remaining boundary: the full browser proof flow requires a funded wallet on a
+public network (testnet deploy pending); the on-chain read path in `lace` mode
+is verified against a live network from the browser.
 
 ## Key Management
 
