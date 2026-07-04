@@ -20,6 +20,13 @@ export interface CredentialBackend {
   /** Human label for the mode badge (e.g. "demo · mock", "localnet · on-chain"). */
   readonly modeLabel: string;
 
+  /**
+   * Optional: register a listener for human-readable progress messages during
+   * long operations (wallet signing, proof generation). Chain-backed modes
+   * emit these; mock mode may omit the method entirely.
+   */
+  setFlowListener?(listener: (message: string | undefined) => void): void;
+
   /** Issuer attests a holder's private attribute value. Never returned by any getter. */
   attest(holderRef: string, pin: number, value: bigint): Promise<void>;
 

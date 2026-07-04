@@ -56,7 +56,7 @@ export class LaceCredentialBackend implements CredentialBackend {
   #session: import('./lace/chain').LaceSession | null = null;
   #flowListener: ((message: string | undefined) => void) | undefined;
 
-  onFlow(listener: (message: string | undefined) => void): void {
+  setFlowListener(listener: (message: string | undefined) => void): void {
     this.#flowListener = listener;
   }
 

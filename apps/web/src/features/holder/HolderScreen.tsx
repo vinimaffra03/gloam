@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useCredentialBackend, useMockCredentialBackend } from '@/lib/CredentialBackendContext';
 import { parseAmount, parsePin, formatAmount } from '@/lib/format';
 import { BelowThresholdError, NoAttestationError, ProofReplayError } from '@gloam/domain';
@@ -21,6 +21,13 @@ export function HolderScreen() {
   const [threshold, setThreshold] = useState('');
   const [pin, setPin] = useState('');
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
+  const [flowMsg, setFlowMsg] = useState<string | undefined>(undefined);
+
+  // Chain-backed modes stream progress (wallet signing, proof generation).
+  useEffect(() => {
+    backend.setFlowListener?.(setFlowMsg);
+    return () => backend.setFlowListener?.(() => undefined);
+  }, [backend]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -77,7 +84,11 @@ export function HolderScreen() {
             onChange={(e) => setPin(e.target.value)} autoComplete="off" />
         </div>
         <button className="btn" type="submit" disabled={loading}>
-          {loading ? (<><span className="spinner" /> Gerando prova ZK… pode levar até 1 min</>) : <>Gerar prova ZK</>}
+          {loading ? (
+            <><span className="spinner" /> {flowMsg ?? 'Gerando prova ZK… pode levar até 1 min'}</>
+          ) : (
+            <>Gerar prova ZK</>
+          )}
         </button>
       </form>
 
