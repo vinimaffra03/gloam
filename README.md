@@ -1,79 +1,150 @@
-# Gloam
+# ◐ Gloam
 
-**Selective-disclosure private credentials on Midnight.**
+**Private credentials, provable on demand — built on [Midnight](https://midnight.network).**
 
-An **issuer** attests a private fact about a **holder** (e.g. income). The holder
-generates a **zero-knowledge proof of a predicate** over that fact
-(`income ≥ X`, `is_employed`, `tenure ≥ N`, `accredited`) that reveals **only the
-predicate** — never the underlying value. A **verifier** checks the resulting
-attestation **on-chain**, without ever contacting the issuer.
+[![CI](https://img.shields.io/badge/CI-lint%20·%20typecheck%20·%2028%20tests%20·%20build-3fbf87)](./.github/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](./LICENSE)
+[![Midnight](https://img.shields.io/badge/Midnight-Compact%200.23%20·%20midnight--js%204.1-8b7bf0)](https://docs.midnight.network)
+[![Status](https://img.shields.io/badge/proofs-real%20ZK%20on%20localnet-3fbf87)](#whats-real-today)
 
-> Strip privacy and there is no product: you would just be handing over the
-> document. Gloam only exists because of Midnight's programmable selective
-> disclosure. See [PRIVACY.md](./PRIVACY.md).
+Gloam lets people **prove facts about themselves without handing over the documents behind them**.
+An **issuer** (employer, institution) signs a private fact about a **holder** — e.g. their income.
+The holder then generates a **zero-knowledge proof of a predicate** — *"income ≥ R$ 5.000"* —
+that any **verifier** (landlord, lender, platform) checks **on-chain**, without ever seeing the
+underlying value, and without calling the issuer.
 
-First credential: **proof of income** for rentals and loans — Midnight's own
-[Request for Startups](https://midnight.network/request-for-start-ups) "ZK-Verified
-Proof of Income Service". The same primitive extends to employment, age, tenure,
-certifications, accredited-investor status and compliance checks.
+> **The privacy litmus test:** strip the privacy out of Gloam and there is no product left —
+> you would just be showing the document. The entire value is *minimal disclosure*, and minimal
+> disclosure only exists because of Midnight's programmable selective disclosure (`disclose()`
+> over ZK-verified private state). This is not an app with privacy added; it is an app that
+> **cannot exist without it**.
 
-## Monorepo layout (pnpm workspaces)
+Our first credential — **ZK-verified proof of income** for rentals and loans — is literally one of
+Midnight's own [Request for Startups](https://midnight.network/request-for-start-ups) ideas. The same
+primitive extends to employment status, tenure, age, certifications, accredited-investor checks and
+compliance attestations.
+
+---
+
+## How it works
+
+```
+  ISSUER                        HOLDER                          VERIFIER
+  (employer)                    (employee)                      (landlord / lender)
+     │                             │                                │
+     │ signs [income, holderKey]   │                                │
+     │ Schnorr over Jubjub         │                                │
+     ├────────────────────────────▶│  income + signature stay       │
+     │  income never stored,       │  in PRIVATE state              │
+     │  never on-chain             │                                │
+     │                             │ proves in-circuit:             │
+     │                             │  · signature is valid          │
+     │                             │  · income ≥ threshold          │
+     │                             │ reveals ONLY the threshold     │
+     │                             ├───────────────────────────────▶│
+     │                             │        ZK proof on-chain       │ reads public ledger:
+     │                             │                                │ "✓ income ≥ 5000"
+     │                             │                                │ value: REDACTED
+```
+
+Enforced by the Compact circuit (see [PRIVACY.md](./PRIVACY.md) for the full model):
+
+- The income value lives in **witness/private state** and never reaches the ledger or any transaction.
+- The issuer's Schnorr/Jubjub signature is verified **inside the ZK circuit** — no self-attested income.
+- Holder identity is **witness-derived and PIN-rotatable**, unlinkable from the wallet key.
+- **Nullifiers** block proof replay; the public record keeps only the **highest proven bound**.
+- Proofs are generated **client-side** (holder's machine / browser). The issuer API never proves.
+
+## What's real today
+
+Everything below is implemented and verified — not slideware:
+
+| Layer | Status |
+|---|---|
+| **Compact contract** (`credential.compact`, lang 0.23 / compiler 0.31) | ✅ compiles, ZK keys generated, 6-test privacy spec green |
+| **In-circuit issuer attestation** (Schnorr on Jubjub) | ✅ tampered income → proof rejected by the circuit |
+| **Issuer API** (NestJS, clean architecture, issuer-only by design) | ✅ 6 tests |
+| **Shared domain** (framework-free, Zod contracts) | ✅ 8 tests |
+| **Web app** (Next.js App Router, 3 flows: issuer / holder / verifier) | ✅ 8 tests, production build |
+| **Real ZK proofs on Midnight localnet** | ✅ `pnpm localnet:e2e` — proof accepted on-chain, income absent from ledger, replay blocked by nullifier |
+| **Browser mode (Lace/DApp-connector)** | ✅ Midnight WASM runs in-browser (webpack asyncWebAssembly); verifier reads live on-chain state from the browser |
+| **Testnet (preprod)** | 🔜 deploy runbook ready — gated on faucet funding |
+
+Full workspace gate: `pnpm verify` → typecheck + lint (boundary-enforced) + **28 tests** + production build.
+
+## Why Midnight — and nothing else
+
+| Alternative | Why it fails here |
+|---|---|
+| Transparent chains (Ethereum, Solana, …) | Salary values would be public. Dead on arrival. |
+| Zcash-style privacy coins | Hide values, but no programmable disclosure — you cannot *prove* "income ≥ X". |
+| Anonymity mixers (Aztec, Tornado lineage) | The thesis is hiding *who*. Ours is proving *facts* while hiding *values*. |
+| Web2 verifiable credentials | The credential carries the value, and verification phones home to the issuer. |
+
+Midnight's rational-privacy model — private by default, **provable on demand** — is the only
+substrate where Gloam's core mechanic exists.
+
+## Monorepo
 
 ```
 packages/
-  contract/   Compact smart contract + generated bindings + typed client  (the core)
-  domain/     Framework-free domain: value objects, entities, predicates, DTOs
+  contract/   Compact contract + privacy spec + typed read client   ← the core
+  domain/     Framework-free domain: value objects, predicates, wire contracts
 apps/
-  api/        NestJS issuer service (signs attestations; reads/verifies on-chain)
-  web/        Next.js App Router — Issuer / Holder / Verifier flows
+  api/        NestJS issuer service (signs attestations; never proves)
+  web/        Next.js app — Issuer / Holder / Verifier flows
+scripts/      localnet e2e, ZK asset sync, testnet runbooks
 ```
 
-## Getting started
+One UI, three interchangeable backends behind a single seam (`CredentialBackend`):
+
+| Mode (`NEXT_PUBLIC_GLOAM_MODE`) | What it does | Needs |
+|---|---|---|
+| `mock` | Faithful in-memory replica of the contract semantics | nothing |
+| `localnet` | **Real ZK proofs** via local dev-holder agent + proof server | Docker localnet |
+| `lace` | Proofs **in the browser** via the Lace wallet connector | Lace + funded network |
+
+## Quickstart
 
 ```bash
-corepack enable            # provides pnpm
+corepack enable
 pnpm install
-pnpm test                  # runs every package's test suite
-pnpm lint                  # enforces package boundaries
-pnpm typecheck             # TypeScript checks across the workspace
-pnpm --filter @gloam/web build
+pnpm verify          # typecheck + lint + all tests + production build
 ```
 
-For the full local gate, run:
+Demo (mock mode — no chain needed):
 
 ```bash
-pnpm verify
+pnpm --filter @gloam/web dev     # http://localhost:3000
 ```
 
-Per-package scripts: `build`, `test`, `typecheck`, `lint`. The Compact contract is
-compiled with the Midnight toolchain (see [packages/contract/README.md](./packages/contract/README.md)):
+Real proofs on localnet (Docker + deployed contract + `.env.local`, see
+[packages/contract/README.md](./packages/contract/README.md)):
 
 ```bash
-pnpm --filter @gloam/contract compact
+pnpm --filter @gloam/api build && node apps/api/dist/main.js   # issuer API
+pnpm localnet:e2e                                              # headless proof flow
+pnpm --filter @gloam/web dev                                   # UI in localnet mode
 ```
 
-With Docker/localnet running and `.env.local` configured, run the real local
-proof flow:
+The Compact toolchain (WSL/Linux) is only needed to *recompile the circuit*; the repo ships the
+generated bindings so it typechecks and tests from a clean clone.
 
-```bash
-pnpm localnet:e2e
-```
+## Roadmap
 
-That script requests an issuer signature, keeps the holder witness data local,
-calls `proveIncomeAtLeast` through the proof server and confirms the public
-threshold was recorded on-chain.
+1. **Testnet (preprod) deploy** — runbook ready, pending faucet funding.
+2. **Hosted demo** — web on Vercel, issuer API on Railway, Lace-mode proofs.
+3. **Eligibility layer** — private credentials that *unlock on-chain actions*: rental escrow,
+   under-collateralised lending, gated communities. The fundable "so what".
+4. **More credential types** — employment, tenure, age, accreditation — same primitive, zero new circuits
+   for threshold-style claims.
 
-CI lives in [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) and runs lint,
-typecheck, tests, package builds and the Next.js production build. Compact full
-compile remains documented as a Midnight-toolchain step because the compiler is
-not installed from npm.
+## Security & privacy
+
+The full threat model, public/private data classification and enforced invariants live in
+[PRIVACY.md](./PRIVACY.md). Key management in this repo is demo-grade by design and documented as
+such; production issuers would use HSM-backed keys and authenticated issuance.
 
 ## License
 
-Apache-2.0. See [LICENSE](./LICENSE).
-
-> Status: contract + issuer signer + web mock flow are green and CI-friendly.
-> Localnet is running, the contract is deployed, provider `1` is registered, and
-> `pnpm localnet:e2e` has submitted a real proof transaction. The remaining
-> product gate is the browser Midnight backend, wallet connector and testnet
-> deployment.
+[Apache-2.0](./LICENSE) — matching the Midnight ecosystem examples.
