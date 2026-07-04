@@ -4,6 +4,7 @@ import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import type { CredentialBackend } from './backend';
 import { MockCredentialBackend } from './mockBackend';
 import { MidnightCredentialBackend } from './midnightBackend';
+import { LaceCredentialBackend } from './laceBackend';
 
 const CredentialBackendContext = createContext<CredentialBackend | null>(null);
 
@@ -13,8 +14,12 @@ interface ProviderProps {
   children: ReactNode;
 }
 
-// 'localnet' → real chain via dev-holder routes; anything else → seeded mock.
+// 'lace' → browser proofs via Lace wallet; 'localnet' → dev-holder routes;
+// anything else → seeded mock.
 function backendFromEnv(): CredentialBackend {
+  if (process.env.NEXT_PUBLIC_GLOAM_MODE === 'lace') {
+    return new LaceCredentialBackend();
+  }
   if (process.env.NEXT_PUBLIC_GLOAM_MODE === 'localnet') {
     return new MidnightCredentialBackend();
   }
