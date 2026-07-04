@@ -49,7 +49,18 @@ The script requests an issuer signature, passes the attested income and
 signature as private witnesses to the local CLI process, calls
 `proveIncomeAtLeast`, and records only the threshold on-chain.
 
-## Testnet
+## Testnet (preprod)
 
-Testnet deployment is still a separate gate after the browser wallet connector
-and real web backend are wired.
+1. Fund the deployer wallet with tNIGHT at https://faucet.preprod.midnight.network
+   (use the wallet's `mn_addr_preprod1...` address; tokens take a few minutes).
+2. Keep the local proof server running (the same Docker container as localnet).
+3. From the project root:
+
+```bash
+pnpm testnet:deploy
+```
+
+The script registers DUST, deploys the credential contract to preprod and
+registers provider `1` with the issuer public key, then prints the `.env.local`
+lines to switch the app to testnet. The deployer's witness secret becomes the
+on-chain admin — same trust model as localnet.

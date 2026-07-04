@@ -16,7 +16,8 @@
     "lint": "eslint .",
     "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm --filter @gloam/web build",
     "contract:compile": "pnpm --filter @gloam/contract compact",
-    "localnet:e2e": "node scripts/localnet-e2e.mjs"
+    "localnet:e2e": "node scripts/localnet-e2e.mjs",
+    "testnet:deploy": "node scripts/testnet-deploy.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
