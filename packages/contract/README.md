@@ -49,7 +49,13 @@ The script requests an issuer signature, passes the attested income and
 signature as private witnesses to the local CLI process, calls
 `proveIncomeAtLeast`, and records only the threshold on-chain.
 
-## Testnet (preprod)
+## Testnet (preprod) — experimental
+
+> **Known limitation:** `pnpm testnet:deploy` drives `midnight-wallet-cli`,
+> which currently runs out of memory syncing wallet state against remote
+> networks (fine on localnet). An SDK-based deployer (`@midnight-ntwrk/wallet-sdk`,
+> following the zkloan `preprod-remote` pattern) is in progress to replace it.
+> Until then, treat this section as the intended runbook, not a working one.
 
 1. Fund the deployer wallet with tNIGHT at https://faucet.preprod.midnight.network
    (use the wallet's `mn_addr_preprod1...` address; tokens take a few minutes).

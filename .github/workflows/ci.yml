@@ -22,6 +22,11 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      # Workspace packages export from dist/; build them before typecheck/tests
+      # so a clean clone resolves @gloam/domain and @gloam/contract.
+      - name: Build workspace packages
+        run: pnpm --filter @gloam/domain --filter @gloam/contract build
+
       - name: Lint boundaries
         run: pnpm lint
 

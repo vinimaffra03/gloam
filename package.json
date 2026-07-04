@@ -14,7 +14,7 @@
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint .",
-    "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm --filter @gloam/web build",
+    "verify": "pnpm --filter @gloam/domain --filter @gloam/contract build && pnpm typecheck && pnpm lint && pnpm test && pnpm --filter @gloam/web build",
     "contract:compile": "pnpm --filter @gloam/contract compact",
     "localnet:e2e": "node scripts/localnet-e2e.mjs",
     "testnet:deploy": "node scripts/testnet-deploy.mjs"
