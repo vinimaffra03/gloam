@@ -1,151 +1,173 @@
-# ◐ Gloam
+# Gloam
 
-**Private credentials, provable on demand — built on [Midnight](https://midnight.network).**
+**Private proof-of-income for rental and credit eligibility, built on
+[Midnight](https://midnight.network).**
 
 [![CI](https://github.com/vinimaffra03/gloam/actions/workflows/ci.yml/badge.svg)](https://github.com/vinimaffra03/gloam/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](./LICENSE)
-[![Midnight](https://img.shields.io/badge/Midnight-Compact%200.23%20·%20midnight--js%204.1-8b7bf0)](https://docs.midnight.network)
-[![Status](https://img.shields.io/badge/proofs-real%20ZK%20on%20localnet-3fbf87)](#whats-real-today)
+[![Midnight](https://img.shields.io/badge/Midnight-Compact%200.23%20%7C%20midnight--js%204.1-8b7bf0)](https://docs.midnight.network)
+[![Status](https://img.shields.io/badge/demo%20mock-green-3fbf87)](#whats-real-today)
+[![Localnet](https://img.shields.io/badge/localnet%20e2e-green-3fbf87)](#whats-real-today)
 
-Gloam lets people **prove facts about themselves without handing over the documents behind them**.
-An **issuer** (employer, institution) signs a private fact about a **holder** — e.g. their income.
-The holder then generates a **zero-knowledge proof of a predicate** — *"income ≥ R$ 5.000"* —
-that any **verifier** (landlord, lender, platform) checks **on-chain**, without ever seeing the
-underlying value, and without calling the issuer.
+Gloam lets a renter or borrower prove they meet an income requirement without
+sharing payslips, bank statements, salary history, or raw employer documents.
+The first customer is a B2B verifier: proptech, tenant-screening platform,
+rental platform, fintech lender, or underwriting workflow that only needs the
+predicate `income >= threshold`.
 
-> **The privacy litmus test:** strip the privacy out of Gloam and there is no product left —
-> you would just be showing the document. The entire value is *minimal disclosure*, and minimal
-> disclosure only exists because of Midnight's programmable selective disclosure (`disclose()`
-> over ZK-verified private state). This is not an app with privacy added; it is an app that
-> **cannot exist without it**.
+The broader private credential layer is the long-term direction. The MVP wedge
+is intentionally narrower: private proof-of-income for rental and credit
+eligibility.
 
-Our first credential — **ZK-verified proof of income** for rentals and loans — is literally one of
-Midnight's own [Request for Startups](https://midnight.network/request-for-start-ups) ideas. The same
-primitive extends to employment status, tenure, age, certifications, accredited-investor checks and
-compliance attestations.
+## Demo Story
 
----
+Ana wants to rent a R$2,000 apartment. The platform requires income >= R$6,000.
+An employer/payroll issuer signs Ana's income privately. Ana generates a
+zero-knowledge proof that the threshold is met, and the verifier reads the
+public result without collecting the source document or raw income.
 
-## How it works
+Provider identifiers or public keys may be visible depending on deployment. The
+privacy promise is about the raw credential value and source documents, not
+issuer anonymity.
 
-```
-  ISSUER                        HOLDER                          VERIFIER
-  (employer)                    (employee)                      (landlord / lender)
-     │                             │                                │
-     │ signs [income, holderKey]   │                                │
-     │ Schnorr over Jubjub         │                                │
-     ├────────────────────────────▶│  income + signature stay       │
-     │  income never stored,       │  in PRIVATE state              │
-     │  never on-chain             │                                │
-     │                             │ proves in-circuit:             │
-     │                             │  · signature is valid          │
-     │                             │  · income ≥ threshold          │
-     │                             │ reveals ONLY the threshold     │
-     │                             ├───────────────────────────────▶│
-     │                             │        ZK proof on-chain       │ reads public ledger:
-     │                             │                                │ "✓ income ≥ 5000"
-     │                             │                                │ value: REDACTED
+## How It Works
+
+```text
+ISSUER                         HOLDER                         VERIFIER
+employer/payroll               renter/borrower                rental/credit platform
+     |                              |                              |
+     | signs income + holder key    |                              |
+     |----------------------------->|                              |
+     |                              | proves income >= threshold   |
+     |                              |----------------------------->|
+     |                              |                              | reads:
+     |                              |                              | income >= R$6,000
+     |                              |                              | raw income: redacted
 ```
 
-Enforced by the Compact circuit (see [PRIVACY.md](./PRIVACY.md) for the full model):
+Enforced by the Compact circuit:
 
-- The income value lives in **witness/private state** and never reaches the ledger or any transaction.
-- The issuer's Schnorr/Jubjub signature is verified **inside the ZK circuit** — no self-attested income.
-- Holder identity is **witness-derived and PIN-scoped** — rotating the PIN yields a fresh,
-  unlinkable identity — and is never the wallet key.
-- **Nullifiers** block proof replay; the public record keeps only the **highest proven bound**.
-- Proofs are generated **client-side** (holder's machine / browser). The issuer API never proves.
+- The income value lives in witness/private state and never reaches the ledger.
+- The issuer's Schnorr/Jubjub signature is verified inside the ZK circuit.
+- Holder identity is witness-derived and PIN-scoped, not the wallet key.
+- Nullifiers block replay of the same holder/threshold proof.
+- The public record keeps the highest proven bound per holder.
+- Proof generation is client-side in the production path. The issuer API signs
+  attestations; it does not prove.
 
-## What's real today
-
-Everything below is implemented and verified — not slideware:
+## What's Real Today
 
 | Layer | Status |
 |---|---|
-| **Compact contract** (`credential.compact`, lang 0.23 / compiler 0.31) | ✅ compiles, ZK keys generated, 6-test privacy spec green |
-| **In-circuit issuer attestation** (Schnorr on Jubjub) | ✅ tampered income → proof rejected by the circuit |
-| **Issuer API** (NestJS, clean architecture, issuer-only by design) | ✅ 6 tests |
-| **Shared domain** (framework-free, Zod contracts) | ✅ 8 tests |
-| **Web app** (Next.js App Router, 3 flows: issuer / holder / verifier) | ✅ 8 tests, production build |
-| **Real ZK proofs on Midnight localnet** | ✅ `pnpm localnet:e2e` — proof accepted on-chain, income absent from ledger, replay blocked by nullifier |
-| **Browser mode (Lace/DApp-connector)** | ✅ Midnight WASM runs in-browser (webpack asyncWebAssembly); verifier reads live on-chain state from the browser |
-| **Testnet (preprod)** | 🔜 deploy runbook ready — gated on faucet funding |
+| Compact contract | Compiles, ZK keys generated, privacy spec green |
+| In-circuit issuer attestation | Tampered income is rejected by the circuit |
+| Issuer API | NestJS service signs attestations; it is not a prover |
+| Shared domain | Framework-free value objects, predicates, errors and DTOs |
+| Web app | Next.js App Router with issuer, holder and verifier flows |
+| Mock demo | Green for the Ana rental story, including replay, below-threshold, missing-attestation and verifier no-proof states |
+| Localnet harness | Green on 2026-07-11 after `pnpm localnet:deploy` and `GLOAM_PROOF_TIMEOUT_MS=120000 pnpm localnet:e2e`; typed verifier read confirmed a threshold at least as high as the proof |
+| Lace/browser path | Implemented; guardrail tests cover missing env, missing attestation and progress listener behavior |
+| Preprod | Tooling exists through `@midnight-ntwrk/wallet-sdk`; public deploy is blocked until funding/sync validation succeeds |
 
-Full workspace gate: `pnpm verify` → typecheck + lint (boundary-enforced) + **28 tests** + production build.
+Full workspace gate:
 
-## Why Midnight — and nothing else
+```bash
+corepack pnpm@9.12.3 verify
+```
+
+## Why Midnight
 
 | Alternative | Why it fails here |
 |---|---|
-| Transparent chains (Ethereum, Solana, …) | Salary values would be public. Dead on arrival. |
-| Zcash-style privacy coins | Hide values, but no programmable disclosure — you cannot *prove* "income ≥ X". |
-| Anonymity mixers (Aztec, Tornado lineage) | The thesis is hiding *who*. Ours is proving *facts* while hiding *values*. |
-| Web2 verifiable credentials | The credential carries the value, and verification phones home to the issuer. |
+| Transparent chains | Raw salary would be public. Dead on arrival for rental or credit checks. |
+| Privacy coins | They hide values, but do not give an app a programmable proof that `income >= threshold`. |
+| Web2 credentials | The verifier still collects or calls back around data-rich documents. |
 
-Midnight's rational-privacy model — private by default, **provable on demand** — is the only
-substrate where Gloam's core mechanic exists.
+Gloam needs programmable selective disclosure: a holder proves a predicate about
+private state, and the application reveals only the predicate result.
 
 ## Monorepo
 
-```
+```text
 packages/
-  contract/   Compact contract + privacy spec + typed read client   ← the core
+  contract/   Compact contract + privacy spec + typed read client
   domain/     Framework-free domain: value objects, predicates, wire contracts
 apps/
-  api/        NestJS issuer service (signs attestations; never proves)
-  web/        Next.js app — Issuer / Holder / Verifier flows
-scripts/      localnet e2e, ZK asset sync, testnet runbooks
+  api/        NestJS issuer service
+  web/        Next.js issuer / holder / verifier flows
+scripts/      localnet e2e, ZK asset sync, testnet tooling
 ```
 
-One UI, three interchangeable backends behind a single seam (`CredentialBackend`):
+Architecture and process live in [ARCHITECTURE.md](./ARCHITECTURE.md). The
+current demo video/pitch script lives in [DEMO_PITCH.md](./DEMO_PITCH.md).
+
+One UI, three interchangeable backends behind `CredentialBackend`:
 
 | Mode (`NEXT_PUBLIC_GLOAM_MODE`) | What it does | Needs |
 |---|---|---|
-| `mock` | Faithful in-memory replica of the contract semantics | nothing |
-| `localnet` | **Real ZK proofs** via local dev-holder agent + proof server | Docker localnet |
-| `lace` | Proofs **in the browser** via the Lace wallet connector | Lace + funded network |
+| `mock` | In-memory replica of contract semantics | Nothing |
+| `localnet` | Real ZK proofs via local dev-holder agent + proof server | Docker localnet |
+| `lace` | Browser proof path via the Lace wallet connector; not claimed live until preprod is verified | Lace + funded network |
 
 ## Quickstart
 
 ```bash
 corepack enable
 pnpm install
-pnpm verify          # typecheck + lint + all tests + production build
+corepack pnpm@9.12.3 verify
 ```
 
-Demo (mock mode — no chain needed):
+Mock demo:
 
 ```bash
-pnpm --filter @gloam/web dev     # http://localhost:3000
+pnpm --filter @gloam/web dev
 ```
 
-Real proofs on localnet (Docker + deployed contract + `.env.local`, see
-[packages/contract/README.md](./packages/contract/README.md)):
+Localnet proof flow:
 
 ```bash
-pnpm --filter @gloam/api build && node apps/api/dist/main.js   # issuer API
-pnpm localnet:e2e                                              # headless proof flow
-pnpm --filter @gloam/web dev                                   # UI in localnet mode
+pnpm localnet:reset      # full Docker localnet reset + deploy + provider 1 registration
+pnpm localnet:deploy     # deploy again against a running localnet and update .env.local
+pnpm --filter @gloam/api build
+node apps/api/dist/main.js
+GLOAM_PROOF_TIMEOUT_MS=120000 pnpm localnet:e2e
 ```
 
-The Compact toolchain (WSL/Linux) is only needed to *recompile the circuit*; the repo ships the
-generated bindings so it typechecks and tests from a clean clone.
+Only claim localnet green for the environment where this command completes and
+the verifier read confirms the recorded threshold. Last validated localnet
+status on 2026-07-11 was green for the local `undeployed` stack: contract
+`d551dfa56a70c13ba2608de03819130b07c43ce224430509d65f01ac11d44f5c`.
+Latest final run proved threshold `5628`; typed verifier threshold was `8305`,
+which is valid because the contract keeps the highest proven bound.
+The localnet was torn down after validation; run `pnpm localnet:reset` to
+recreate and redeploy it before another localnet demo.
 
-## Roadmap
+Preprod status:
 
-1. **Testnet (preprod) deploy** — runbook ready, pending faucet funding.
-2. **Hosted demo** — web on Vercel, issuer API on Railway, Lace-mode proofs.
-3. **Eligibility layer** — private credentials that *unlock on-chain actions*: rental escrow,
-   under-collateralised lending, gated communities. The fundable "so what".
-4. **More credential types** — employment, tenure, age, accreditation — same primitive, zero new circuits
-   for threshold-style claims.
+```bash
+pnpm testnet:address
+pnpm testnet:balance
+pnpm testnet:deploy
+```
 
-## Security & privacy
+Run `testnet:address` to print the faucet address without wallet sync. Run
+`testnet:balance` before deploy; timeout or heap-guard exit means preprod is
+still blocked. On 2026-07-11, `testnet:balance` aborted cleanly through the
+1800MB heap guard before wallet sync completed. Do not claim "testnet live"
+until a public preprod contract address is deployed and verified.
 
-The full threat model, public/private data classification and enforced invariants live in
-[PRIVACY.md](./PRIVACY.md). Key management in this repo is demo-grade by design and documented as
-such; production issuers would use HSM-backed keys and authenticated issuance.
+## Compliance Boundary
+
+Gloam is not a tenant-screening platform, credit decision engine, or consumer
+reporting agency. Verifiers remain responsible for consent, permissible purpose,
+adverse-action workflows, retention policy, and applicable compliance duties.
+
+## Security & Privacy
+
+The threat model and public/private data classification live in
+[PRIVACY.md](./PRIVACY.md). Demo key management is intentionally demo-grade;
+production issuers would need authenticated issuance and managed key custody.
 
 ## License
 
-[Apache-2.0](./LICENSE) — matching the Midnight ecosystem examples.
+[Apache-2.0](./LICENSE)

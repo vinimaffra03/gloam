@@ -70,8 +70,9 @@ The web app ships three backends behind one seam (`CredentialBackend`):
   would gate them behind encrypted storage/passkeys).
 
 Remaining boundary: the full browser proof flow requires a funded wallet on a
-public network (testnet deploy pending); the on-chain read path in `lace` mode
-is verified against a live network from the browser.
+public network (preprod deploy pending). The Lace read/proof path is
+implemented, but must not be claimed live until preprod wallet sync, deploy and
+browser read verification succeed.
 
 ## Key Management
 

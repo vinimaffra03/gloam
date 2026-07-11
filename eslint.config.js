@@ -102,6 +102,34 @@ export default tseslint.config(
     },
   },
   {
+    files: [
+      "apps/api/src/modules/**/application/**/*.{ts,tsx}",
+      "apps/api/src/modules/**/presentation/**/*.{ts,tsx}",
+    ],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@gloam/web",
+                "@gloam/web/*",
+                "@gloam/contract",
+                "@gloam/contract/*",
+                "@midnight-ntwrk/*",
+                "next",
+                "next/*",
+              ],
+              message:
+                "API application/presentation layers must use ports and domain types, not Midnight proving/runtime modules.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ["apps/web/src/**/*.{ts,tsx}"],
     rules: {
       "no-restricted-imports": [
@@ -111,6 +139,37 @@ export default tseslint.config(
             {
               group: ["@gloam/api", "@gloam/api/*", "@nestjs/*"],
               message: "The web app must talk through backend seams, not import the Nest API.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: [
+      "apps/web/src/features/**/*.{ts,tsx}",
+      "apps/web/src/app/**/page.tsx",
+      "apps/web/src/app/**/layout.tsx",
+    ],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@gloam/api",
+                "@gloam/api/*",
+                "@nestjs/*",
+                "@/server/*",
+                "../server/*",
+                "../../server/*",
+                "@/app/api/*",
+                "../api/*",
+                "../../api/*",
+              ],
+              message:
+                "Web screens must stay behind CredentialBackend and must not import dev-holder routes or server internals.",
             },
           ],
         },

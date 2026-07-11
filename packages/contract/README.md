@@ -37,30 +37,67 @@ the repo type-checks after a clean clone.
 
 ## Localnet E2E
 
-Deploying and generating real proofs needs the Midnight proof server and a
-funded wallet. For localnet, after the contract is deployed and provider `1` is
-registered, run from the project root:
+Deploying and generating real proofs needs Docker localnet, the Midnight proof
+server and a funded wallet. The root scripts keep this reproducible:
 
 ```bash
-pnpm localnet:e2e
+pnpm localnet:reset
+pnpm localnet:deploy
+```
+
+`localnet:reset` performs a controlled Docker localnet reset, then deploys the
+contract and registers provider `1`. `localnet:deploy` uses an already-running
+localnet and updates `.env.local` with the new contract address.
+
+After deployment, run from the project root:
+
+```bash
+GLOAM_PROOF_TIMEOUT_MS=120000 pnpm localnet:e2e
 ```
 
 The script requests an issuer signature, passes the attested income and
 signature as private witnesses to the local CLI process, calls
-`proveIncomeAtLeast`, and records only the threshold on-chain.
+`proveIncomeAtLeast`, and should record only the threshold on-chain.
 
-## Testnet (preprod) — experimental
+Last validated workspace status: **localnet green** on 2026-07-11 for the local
+`undeployed` stack. The recovered contract was
+`d551dfa56a70c13ba2608de03819130b07c43ce224430509d65f01ac11d44f5c`, and
+`pnpm localnet:e2e` confirmed the typed verifier read returns a threshold at
+least as high as the proof threshold. The final gate run proved `5628` and read
+`8305`, because the public record keeps the highest proven bound. Only claim
+localnet green for environments where this command completes and the typed
+verifier read confirms the recorded threshold. The localnet was torn down after
+validation; run `pnpm localnet:reset` to recreate and redeploy it.
 
-> **Known limitation:** `pnpm testnet:deploy` drives `midnight-wallet-cli`,
-> which currently runs out of memory syncing wallet state against remote
-> networks (fine on localnet). An SDK-based deployer (`@midnight-ntwrk/wallet-sdk`,
-> following the zkloan `preprod-remote` pattern) is in progress to replace it.
-> Until then, treat this section as the intended runbook, not a working one.
+## Testnet (preprod) - experimental
 
-1. Fund the deployer wallet with tNIGHT at https://faucet.preprod.midnight.network
-   (use the wallet's `mn_addr_preprod1...` address; tokens take a few minutes).
-2. Keep the local proof server running (the same Docker container as localnet).
-3. From the project root:
+`pnpm testnet:address`, `pnpm testnet:balance` and `pnpm testnet:deploy` now
+use `@midnight-ntwrk/wallet-sdk`, following the zkloan preprod-remote pattern.
+The tooling is implemented, but the current status is **preprod blocked** until
+a funded wallet can sync/deploy without timeout or heap-abort guard failures.
+Do not claim "testnet live" until a public contract address is deployed and
+verified.
+
+1. Print the faucet address without network sync:
+
+```bash
+pnpm testnet:address
+```
+
+2. Fund the deployer wallet with tNIGHT at https://faucet.preprod.midnight.network
+   (use the printed `mn_addr_preprod1...` address; tokens take a few minutes).
+3. Keep the local proof server running (the same Docker container as localnet).
+4. Check the wallet first:
+
+```bash
+pnpm testnet:balance
+```
+
+`GLOAM_TESTNET_SYNC_TIMEOUT_MS` defaults to `120000`; `GLOAM_TESTNET_HEAP_ABORT_MB`
+defaults to `1800`. A timeout or heap guard exit means preprod is still blocked,
+not live.
+
+5. From the project root:
 
 ```bash
 pnpm testnet:deploy
@@ -69,4 +106,4 @@ pnpm testnet:deploy
 The script registers DUST, deploys the credential contract to preprod and
 registers provider `1` with the issuer public key, then prints the `.env.local`
 lines to switch the app to testnet. The deployer's witness secret becomes the
-on-chain admin — same trust model as localnet.
+on-chain admin - same trust model as localnet.

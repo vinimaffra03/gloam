@@ -31,7 +31,7 @@ function issuerApiUrl(): string {
 
 function contractAddress(): string {
   const addr = process.env.NEXT_PUBLIC_MIDNIGHT_CONTRACT_ADDRESS;
-  if (!addr) throw new Error('NEXT_PUBLIC_MIDNIGHT_CONTRACT_ADDRESS não configurado.');
+  if (!addr) throw new Error('NEXT_PUBLIC_MIDNIGHT_CONTRACT_ADDRESS is not configured.');
   return addr;
 }
 
@@ -93,7 +93,7 @@ export class LaceCredentialBackend implements CredentialBackend {
         providerId: 1,
       }),
     });
-    if (!res.ok) throw new Error(`Falha ao atestar no issuer: ${res.status} ${await res.text()}`);
+    if (!res.ok) throw new Error(`Issuer API /attest failed: ${res.status} ${await res.text()}`);
     const attestation = (await res.json()) as {
       providerId: number;
       signature: { announcement: { x: string; y: string }; response: string };
@@ -110,10 +110,10 @@ export class LaceCredentialBackend implements CredentialBackend {
   }
 
   async proveAtLeast(holderRef: string, pin: number, threshold: bigint): Promise<ProveResult> {
-    const chain = await this.#loadChain();
     const raw = window.localStorage.getItem(attestationKey(holderRef, pin));
     if (!raw) throw new NoAttestationError();
     const record = JSON.parse(raw) as StoredAttestation;
+    const chain = await this.#loadChain();
 
     const secret = this.#holderSecret(chain);
     const holder = chain.deriveHolder(secret, BigInt(pin));
@@ -149,13 +149,14 @@ export class LaceCredentialBackend implements CredentialBackend {
   }
 
   async getProvenThreshold(holderKeyHex: string): Promise<bigint | null> {
+    const address = contractAddress();
     const chain = await this.#loadChain();
     const { indexerUri, indexerWsUri } = indexerUris();
     return chain.readProvenThreshold({
       indexerUri,
       indexerWsUri,
       networkId: networkId(),
-      contractAddress: contractAddress(),
+      contractAddress: address,
       holderKeyHex,
     });
   }
