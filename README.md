@@ -126,7 +126,7 @@ pnpm --filter @gloam/web dev
 Localnet proof flow:
 
 ```bash
-pnpm localnet:reset      # full Docker localnet reset + deploy + provider 1 registration
+pnpm localnet:reset      # full Docker localnet reset + funded deploy + provider 1 registration
 pnpm localnet:deploy     # deploy again against a running localnet and update .env.local
 pnpm --filter @gloam/api build
 node apps/api/dist/main.js
@@ -136,11 +136,14 @@ GLOAM_PROOF_TIMEOUT_MS=120000 pnpm localnet:e2e
 Only claim localnet green for the environment where this command completes and
 the verifier read confirms the recorded threshold. Last validated localnet
 status on 2026-07-11 was green for the local `undeployed` stack: contract
-`d551dfa56a70c13ba2608de03819130b07c43ce224430509d65f01ac11d44f5c`.
-Latest final run proved threshold `5628`; typed verifier threshold was `8305`,
+`3e1b0cf41029f5f3826d35cca0deb19c46553455cb5eba01048acc57fcb763ca`.
+Latest final run proved threshold `6957`; typed verifier threshold was `6957`,
 which is valid because the contract keeps the highest proven bound.
 The localnet was torn down after validation; run `pnpm localnet:reset` to
 recreate and redeploy it before another localnet demo.
+`localnet:reset/deploy` defaults to a `100000` NIGHT local airdrop and requires
+at least `10` DUST before deploy; override with `GLOAM_LOCALNET_AIRDROP_NIGHT`
+and `GLOAM_LOCALNET_MIN_DUST` only for debugging.
 
 Preprod status:
 

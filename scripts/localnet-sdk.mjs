@@ -12,6 +12,8 @@ const command = process.argv[2] ?? 'deploy';
 const wallet = process.env.MIDNIGHT_WALLET ?? parseDotEnv(envPath).MIDNIGHT_WALLET ?? 'gloam-dev';
 const timeoutMs = positiveNumber(process.env.GLOAM_LOCALNET_TIMEOUT_MS, 180000);
 const deployTimeoutMs = positiveNumber(process.env.GLOAM_LOCALNET_DEPLOY_TIMEOUT_MS, 300000);
+const airdropNight = positiveNumber(process.env.GLOAM_LOCALNET_AIRDROP_NIGHT, 100000);
+const minimumDust = positiveNumber(process.env.GLOAM_LOCALNET_MIN_DUST, 10);
 const endpoints = {
   network: 'undeployed',
   node: 'ws://127.0.0.1:9944',
@@ -41,6 +43,17 @@ function positiveNumber(value, fallback) {
 function capOutput(text, max = 2200) {
   const value = (text ?? '').trim();
   return value.length > max ? `${value.slice(0, max)}\n... output truncated ...` : value;
+}
+
+function parseLastJson(output) {
+  const lines = output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    if (lines[i].startsWith('{')) return JSON.parse(lines[i]);
+  }
+  throw new Error(`No JSON object found in output:\n${capOutput(output)}`);
 }
 
 function run(commandName, args, options = {}) {
@@ -127,17 +140,23 @@ async function resetLocalnet() {
 function fundWallet() {
   console.error(`[localnet] clearing undeployed wallet cache for ${wallet}...`);
   runMidnight(['cache', 'clear', '--network', endpoints.network, '--wallet', wallet], { allowFailure: true });
-  console.error(`[localnet] airdropping NIGHT to ${wallet}...`);
-  runMidnight(['airdrop', '1000', '--wallet', wallet, '--json'], { timeoutMs });
+  console.error(`[localnet] airdropping ${airdropNight} NIGHT to ${wallet}...`);
+  runMidnight(['airdrop', String(airdropNight), '--wallet', wallet, '--json'], { timeoutMs });
   console.error(`[localnet] registering DUST for ${wallet}...`);
   runMidnight(['dust', 'register', '--wallet', wallet, '--indexer-ws', endpoints.indexerWs, '--json'], {
     timeoutMs,
-    allowFailure: true,
   });
   const status = runMidnight(['dust', 'status', '--wallet', wallet, '--indexer-ws', endpoints.indexerWs, '--no-cache', '--json'], {
     timeoutMs,
   });
   console.error(capOutput(status.stdout, 1200));
+  const parsed = parseLastJson(status.stdout);
+  const dustBalance = Number(parsed.dustBalance ?? 0);
+  if (parsed.registered !== true || parsed.dustAvailable !== true || !Number.isFinite(dustBalance) || dustBalance < minimumDust) {
+    throw new Error(
+      `Localnet DUST is not ready: registered=${String(parsed.registered)} dustAvailable=${String(parsed.dustAvailable)} dustBalance=${String(parsed.dustBalance ?? '0')} minimum=${minimumDust}`,
+    );
+  }
 }
 
 function updateEnvFile(contractAddress) {

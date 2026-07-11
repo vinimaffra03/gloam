@@ -12,8 +12,8 @@ describe('product docs guardrails', () => {
     expect(memory).toContain('Ana');
     expect(memory).toContain('Claims prohibited');
     expect(memory).toContain('localnet:e2e');
-    expect(memory).toContain('56 tests');
-    expect(memory).toContain('typedVerifierThreshold: "8305"');
+    expect(memory).toContain('57 tests');
+    expect(memory).toContain('typedVerifierThreshold: "6957"');
   });
 
   it('documents wallet-sdk testnet tooling and removes the old wallet-cli deploy path', () => {
@@ -28,7 +28,7 @@ describe('product docs guardrails', () => {
     const readme = readFileSync(join(root, 'README.md'), 'utf8');
     expect(readme).toContain('localnet%20e2e-green');
     expect(readme).toContain('pnpm localnet:reset');
-    expect(readme).toContain('typed verifier threshold was `8305`');
+    expect(readme).toContain('typed verifier threshold was `6957`');
     expect(readme).not.toContain('Real ZK proof accepted on-chain via `pnpm localnet:e2e`');
     expect(readme).not.toContain('proofs-real%20ZK%20on%20localnet');
     expect(readme).not.toContain('current 2026-07-11 run is blocked');
@@ -53,6 +53,9 @@ describe('product docs guardrails', () => {
     expect(env).toContain('GLOAM_TESTNET_INDEXER=');
     expect(env).toContain('GLOAM_TESTNET_SYNC_TIMEOUT_MS=120000');
     expect(env).toContain('GLOAM_TESTNET_HEAP_ABORT_MB=1800');
+    expect(env).toContain('GLOAM_LOCALNET_AIRDROP_NIGHT=100000');
+    expect(env).toContain('GLOAM_LOCALNET_MIN_DUST=10');
+    expect(env).toContain('GLOAM_LACE_SMOKE_TIMEOUT_MS=60000');
   });
 
   it('exposes preprod address without deploy and keeps API build in verify', () => {
@@ -65,9 +68,19 @@ describe('product docs guardrails', () => {
     expect(pkg).toContain('@gloam/api build');
     expect(localnetSdk).toContain("command === 'reset'");
     expect(localnetSdk).toContain('NEXT_PUBLIC_MIDNIGHT_CONTRACT_ADDRESS');
+    expect(localnetSdk).toContain('GLOAM_LOCALNET_AIRDROP_NIGHT');
+    expect(localnetSdk).toContain('Localnet DUST is not ready');
     expect(testnetSdk.indexOf("command === 'address'")).toBeLessThan(testnetSdk.indexOf('const ctx = await initWallet(seedHex)'));
     expect(testnetSdk).toContain('GLOAM_TESTNET_SYNC_TIMEOUT_MS');
     expect(testnetSdk).toContain('GLOAM_TESTNET_HEAP_ABORT_MB');
+  });
+
+  it('keeps Lace smoke automated instead of a blocking dev launcher', () => {
+    const smoke = readFileSync(join(root, 'scripts', 'dev-lace-smoke.mjs'), 'utf8');
+    expect(smoke).toContain('waitForDemo');
+    expect(smoke).toContain('killProcessTree');
+    expect(smoke).toContain('GLOAM_LACE_SMOKE_TIMEOUT_MS');
+    expect(smoke).not.toContain("child.on('exit', (code) => process.exit(code ?? 0))");
   });
 
   it('keeps architecture boundary rules explicit in ESLint', () => {

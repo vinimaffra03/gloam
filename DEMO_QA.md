@@ -40,23 +40,26 @@ Screenshots are local QA artifacts and intentionally not committed:
 
 ## Commands
 
-- `corepack pnpm@9.12.3 verify`: passed with 56 tests.
-- `corepack pnpm@9.12.3 --filter @gloam/web test`: passed with 36 tests.
+- `corepack pnpm@9.12.3 verify`: passed with 57 tests.
+- `corepack pnpm@9.12.3 --filter @gloam/web test`: passed with 37 tests.
 - `corepack pnpm@9.12.3 --filter @gloam/web typecheck`: passed.
 - `pnpm localnet:deploy`: passed; deployed
-  `d551dfa56a70c13ba2608de03819130b07c43ce224430509d65f01ac11d44f5c` and
-  updated `.env.local`.
+  `3e1b0cf41029f5f3826d35cca0deb19c46553455cb5eba01048acc57fcb763ca` and
+  updated `.env.local`. Follow-up patch made localnet funding reproducible by
+  defaulting to a `100000` NIGHT airdrop and requiring DUST readiness before
+  deploy.
 - `GLOAM_PROOF_TIMEOUT_MS=120000 pnpm localnet:e2e`: passed; final proof
-  threshold was `5628` and typed verifier read returned `8305` because the
+  threshold was `6957` and typed verifier read returned `6957` because the
   contract keeps the highest proven bound.
 - `pnpm testnet:address`: passed; printed preprod faucet address without wallet
   sync.
 - `GLOAM_TESTNET_SYNC_TIMEOUT_MS=120000 GLOAM_TESTNET_HEAP_ABORT_MB=1800 pnpm
   testnet:balance`: controlled heap-abort before V8 OOM; preprod remains
   blocked.
-- `node scripts/dev-lace-smoke.mjs`: passed as implementation smoke on
-  `http://127.0.0.1:3114/demo`; issuer API attested locally and holder proof
-  attempt showed the friendly missing-wallet error.
+- `node scripts/dev-lace-smoke.mjs`: automated Lace-mode smoke; starts the web
+  app, verifies `/demo` renders with env-driven contract/indexer values, then
+  stops the server. Friendly missing-wallet copy is covered by unit/source tests
+  and manual browser QA evidence.
 - Cleanup: web dev server was stopped and `midnight localnet down` was run
   after validation. Re-run `pnpm localnet:reset` before another localnet demo.
 

@@ -32,11 +32,11 @@ income, payslip, bank statement, or salary history.
 - Mock demo is green for the Ana rental story and mirrors the contract's
   observable semantics: attestation, threshold proof, replay block, below-
   threshold rejection, missing-attestation rejection and verifier read.
-- Workspace gate passed on 2026-07-11 with 56 tests: domain 8, contract 6,
-  API 6, web 36, plus typecheck, lint and Next build.
+- Workspace gate passed on 2026-07-11 with 57 tests: domain 8, contract 6,
+  API 6, web 37, plus typecheck, lint and Next build.
 - Real ZK proof flow is green on Midnight localnet for the current development
   environment. On 2026-07-11, `pnpm localnet:deploy` deployed contract
-  `d551dfa56a70c13ba2608de03819130b07c43ce224430509d65f01ac11d44f5c`, and
+  `3e1b0cf41029f5f3826d35cca0deb19c46553455cb5eba01048acc57fcb763ca`, and
   `GLOAM_PROOF_TIMEOUT_MS=120000 pnpm localnet:e2e` confirmed the typed
   verifier read returns a threshold at least as high as the proof threshold.
 - Lace browser path is implemented; guardrail tests cover missing env,
@@ -61,7 +61,9 @@ income, payslip, bank statement, or salary history.
 - Unit and build gate: `corepack pnpm@9.12.3 verify`.
 - Web-focused gate: `corepack pnpm@9.12.3 --filter @gloam/web test`.
 - Localnet reset/deploy gate: `pnpm localnet:reset` for a full Docker localnet
-  reset or `pnpm localnet:deploy` for an already-running localnet.
+  reset or `pnpm localnet:deploy` for an already-running localnet. The scripts
+  default to a `100000` NIGHT local airdrop and require at least `10` DUST before
+  deploy.
 - Real local proof gate: `GLOAM_PROOF_TIMEOUT_MS=120000 pnpm localnet:e2e` when
   Docker localnet and a deployed contract are available.
 - Browser/Lace smoke gate: `node scripts/dev-lace-smoke.mjs`.
@@ -72,7 +74,7 @@ income, payslip, bank statement, or salary history.
 - 2026-07-08: demo QA passed in `demo · mock` mode on desktop and mobile.
   Positive flow and negative cases passed: replay, below threshold, missing
   attestation and verifier lookup with no proof.
-- 2026-07-11: `corepack pnpm@9.12.3 verify` passed with 56 tests.
+- 2026-07-11: `corepack pnpm@9.12.3 verify` passed with 57 tests.
 - 2026-07-08: `pnpm localnet:e2e` passed with Docker/localnet available. The
   harness produced a successful `proveIncomeAtLeast` call and state read for
   contract `f5891002a17f3523635b02cceb18c7ae49268d519c0ec470e96e21b0557b40c4`.
@@ -87,14 +89,17 @@ income, payslip, bank statement, or salary history.
   Docker health checks confirmed `node`, `indexer` and `proof-server` were
   healthy. Extra DUST funding was registered, `pnpm localnet:deploy` updated
   `.env.local`, and `GLOAM_PROOF_TIMEOUT_MS=120000 pnpm localnet:e2e` passed
-  with `typedVerifierThreshold: "8305"`.
+  with `typedVerifierThreshold: "6957"`.
 - 2026-07-11 final gate rerun: `GLOAM_PROOF_TIMEOUT_MS=120000 pnpm
-  localnet:e2e` passed again. The proof threshold was `5628` and the typed
-  verifier returned `8305`, which is valid because the contract keeps the
+  localnet:e2e` passed again. The proof threshold was `6957` and the typed
+  verifier returned `6957`, which is valid because the contract keeps the
   highest proven bound per holder.
 - 2026-07-11 cleanup: the web dev server was stopped and `midnight localnet
   down` was run after validation. Run `pnpm localnet:reset` before the next
   localnet demo because the local Docker state is no longer running.
+- 2026-07-11 follow-up: `localnet:reset/deploy` was patched so the localnet
+  funding/DUST step is reproducible instead of relying on manual extra airdrop,
+  and `dev-lace-smoke.mjs` now exits on its own after rendering `/demo`.
 - 2026-07-11: `pnpm testnet:address` printed the preprod faucet address without
   wallet sync.
 - 2026-07-11: `pnpm testnet:balance` with the 120s sync timeout still could not

@@ -47,7 +47,10 @@ pnpm localnet:deploy
 
 `localnet:reset` performs a controlled Docker localnet reset, then deploys the
 contract and registers provider `1`. `localnet:deploy` uses an already-running
-localnet and updates `.env.local` with the new contract address.
+localnet and updates `.env.local` with the new contract address. Both commands
+default to a `100000` NIGHT local airdrop and require at least `10` DUST before
+deploy (`GLOAM_LOCALNET_AIRDROP_NIGHT` and `GLOAM_LOCALNET_MIN_DUST` can
+override those values for debugging).
 
 After deployment, run from the project root:
 
@@ -61,10 +64,10 @@ signature as private witnesses to the local CLI process, calls
 
 Last validated workspace status: **localnet green** on 2026-07-11 for the local
 `undeployed` stack. The recovered contract was
-`d551dfa56a70c13ba2608de03819130b07c43ce224430509d65f01ac11d44f5c`, and
+`3e1b0cf41029f5f3826d35cca0deb19c46553455cb5eba01048acc57fcb763ca`, and
 `pnpm localnet:e2e` confirmed the typed verifier read returns a threshold at
-least as high as the proof threshold. The final gate run proved `5628` and read
-`8305`, because the public record keeps the highest proven bound. Only claim
+least as high as the proof threshold. The final gate run proved `6957` and read
+`6957`, because the public record keeps the highest proven bound. Only claim
 localnet green for environments where this command completes and the typed
 verifier read confirms the recorded threshold. The localnet was torn down after
 validation; run `pnpm localnet:reset` to recreate and redeploy it.
