@@ -210,7 +210,7 @@ export default function Landing() {
           <div>
             <Icon name="clipboard" />
             <b>Localnet harness</b>
-            <p>Real proof path exists; current localnet dust state is blocked.</p>
+            <p>Real ZK proof path passed; reset/deploy tooling recreates the local stack.</p>
           </div>
           <div>
             <Icon name="shield" />

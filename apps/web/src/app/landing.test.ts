@@ -43,8 +43,10 @@ describe('public proof-of-income positioning', () => {
     expect(landing).toContain('Issuer API');
     expect(landing).toContain('Mock demo');
     expect(landing).toContain('Localnet harness');
+    expect(landing).toContain('Real ZK proof path passed');
     expect(landing).toContain('Lace guardrails');
     expect(landing).toContain('Preprod blocked');
+    expect(landing).not.toContain('current localnet dust state is blocked');
   });
 
   it('frames the demo as Ana proving income for a rental threshold', () => {
