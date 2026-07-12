@@ -1,22 +1,30 @@
 # @gloam/web
 
-The Gloam demo UI (Next.js App Router). Three flows — **Issuer**, **Holder**,
-**Verifier** — over a single backend seam (`CredentialBackend`).
+The Gloam demo UI (Next.js App Router). Three flows - **Issuer**, **Holder**,
+**Verifier** - run over a single backend seam (`CredentialBackend`).
 
-- Screens depend only on the `CredentialBackend` interface (via React context).
-- `MockCredentialBackend` faithfully mirrors the contract's observable semantics
-  (value stays private, only the threshold is disclosed, anti-replay, max-bound).
-- Domain types + errors come from `@gloam/domain` — no logic duplicated here.
+- Screens depend only on the `CredentialBackend` interface through React
+  context.
+- `MockCredentialBackend` mirrors the contract's observable semantics: value
+  stays private, only the threshold is disclosed, replay is blocked, and the
+  highest public bound wins.
+- Domain types and errors come from `@gloam/domain`; no domain logic is
+  duplicated here.
 
-At Fase 3 (Docker/testnet), a real `MidnightCredentialBackend` — which generates
-the ZK proof **client-side** via the wallet + proof server — is dropped in by
-changing the `backend` passed to `CredentialBackendProvider`. No screen changes.
+Runtime mode is selected with `NEXT_PUBLIC_GLOAM_MODE`:
+
+- `mock`: green buyer demo with no chain dependency.
+- `localnet`: real ZK proof submission through the local dev-holder route and
+  Docker Midnight localnet.
+- `lace`: browser/Lace path implemented behind the same seam; do not claim it
+  live until preprod wallet sync, deploy and read verification succeed.
 
 ```bash
-pnpm --filter @gloam/web dev        # http://localhost:3000
-pnpm --filter @gloam/web test       # mock-semantics spec
+pnpm --filter @gloam/web dev
+pnpm --filter @gloam/web test
 pnpm --filter @gloam/web build
 ```
 
-The badge in the header ("demo · mock") is intentional honesty: it is not hitting
-the chain yet.
+The badge in the header is intentional honesty. `demo - mock` means the UI is
+running mock semantics; `localnet` and `lace` must only be shown when their
+matching environment and validation gates are active.

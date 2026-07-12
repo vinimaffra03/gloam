@@ -18,6 +18,10 @@ const { CompactTypeBytes, transientHash } = await import(
   pathToFileURL(contractRequire.resolve('@midnight-ntwrk/compact-runtime')).href
 );
 const bytes32Type = new CompactTypeBytes(32);
+const capOutput = (text, max = 1600) => {
+  const value = (text ?? '').trim();
+  return value.length > max ? `${value.slice(0, max)}\n... output truncated ...` : value;
+};
 
 function parseDotEnv(path) {
   if (!existsSync(path)) return {};
@@ -66,18 +70,33 @@ function npxInvocation() {
 
 function runMidnight(args, env) {
   const { command, prefix } = npxInvocation();
+  const timeoutMs = Number(process.env.GLOAM_PROOF_TIMEOUT_MS ?? '120000');
   const cp = spawnSync(command, [...prefix, '-y', 'midnight-wallet-cli@latest', ...args], {
     cwd: contractDir,
     env: { ...process.env, ...env },
     encoding: 'utf8',
+    timeout: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 120000,
+    killSignal: 'SIGKILL',
   });
-  if (cp.error) throw cp.error;
+  if (cp.error) {
+    if (cp.error.code === 'ETIMEDOUT') {
+      throw new Error(
+        [
+          `midnight-wallet-cli timed out after ${Math.round((Number.isFinite(timeoutMs) ? timeoutMs : 120000) / 1000)}s`,
+          'Localnet proof submission is not healthy yet. Check Docker localnet, indexer, proof server, wallet CLI, and contract deployment.',
+          capOutput(cp.stdout),
+          capOutput(cp.stderr),
+        ].filter(Boolean).join('\n'),
+      );
+    }
+    throw cp.error;
+  }
   if (cp.status !== 0) {
     throw new Error(
       [
         `midnight-wallet-cli exited with ${cp.status}`,
-        cp.stdout.trim(),
-        cp.stderr.trim(),
+        capOutput(cp.stdout),
+        capOutput(cp.stderr),
       ].filter(Boolean).join('\n'),
     );
   }
@@ -139,6 +158,8 @@ async function main() {
   const contractAddress = must(localEnv.MIDNIGHT_CONTRACT_ADDRESS, 'MIDNIGHT_CONTRACT_ADDRESS');
   const wallet = localEnv.MIDNIGHT_WALLET ?? 'gloam-dev';
   const network = localEnv.MIDNIGHT_NETWORK ?? 'undeployed';
+  const indexerWsUri = localEnv.MIDNIGHT_INDEXER_WS_URL ?? 'ws://127.0.0.1:8088/api/v4/graphql/ws';
+  const indexerUri = indexerWsUri.replace(/^ws/, 'http').replace(/\/ws$/, '');
   const secretFile = localEnv.GLOAM_USER_SECRET_FILE ?? defaultSecretFile;
   const pin = BigInt(process.env.GLOAM_E2E_PIN ?? '4321');
   const income = BigInt(process.env.GLOAM_E2E_INCOME ?? '8500');
@@ -148,6 +169,12 @@ async function main() {
   const userSecret = hexToBytes(secretHex);
   const holderPublicKey = pureCircuits.deriveUserPublicKey(userSecret, pin);
   const holderKeyHash = transientHash(bytes32Type, holderPublicKey);
+  const distIndex = join(contractDir, 'dist', 'index.js');
+  if (!existsSync(distIndex)) {
+    throw new Error('packages/contract/dist/index.js not found. Run `corepack pnpm@9.12.3 --filter @gloam/contract build` first.');
+  }
+  const { GloamReadClient, bytesToHex } = await import(pathToFileURL(distIndex).href);
+  const holderKeyHex = bytesToHex(holderPublicKey);
 
   const apiProcess = await ensureApi(apiUrl, {
     API_PORT: apiPort,
@@ -211,6 +238,15 @@ async function main() {
       {},
     );
 
+    const readClient = new GloamReadClient({ indexerUri, indexerWsUri, network });
+    const typedThreshold = await readClient.readProvenThreshold(contractAddress, holderKeyHex);
+    if (typedThreshold === null) {
+      throw new Error(`Typed verifier read did not find a proof for holder key ${holderKeyHex}`);
+    }
+    if (typedThreshold < threshold) {
+      throw new Error(`Typed verifier read returned ${typedThreshold}, below proof threshold ${threshold}`);
+    }
+
     console.log(JSON.stringify({
       ok: true,
       contract: contractAddress,
@@ -219,6 +255,8 @@ async function main() {
       providerId: attestation.providerId,
       threshold: threshold.toString(),
       holderKeyHash: holderKeyHash.toString(),
+      holderKey: holderKeyHex,
+      typedVerifierThreshold: typedThreshold.toString(),
       call: parseLastJson(callOutput),
       state: parseLastJson(stateOutput),
     }, null, 2));

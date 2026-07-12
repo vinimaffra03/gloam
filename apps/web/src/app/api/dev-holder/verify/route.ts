@@ -5,6 +5,11 @@ import { chainConfig, devVerify } from '@/server/devHolder';
 
 export const runtime = 'nodejs';
 
+function logError(err: unknown): void {
+  const detail = err instanceof Error ? err.message : String(err);
+  console.error('[dev-holder/verify]', detail.slice(0, 1600));
+}
+
 export async function GET(req: Request): Promise<NextResponse> {
   if (!chainConfig()) {
     return NextResponse.json({ error: 'dev-holder mode disabled (no localnet config)' }, { status: 403 });
@@ -17,6 +22,10 @@ export async function GET(req: Request): Promise<NextResponse> {
     const threshold = await devVerify(key);
     return NextResponse.json({ ok: true, threshold: threshold === null ? null : threshold.toString() });
   } catch (err) {
-    return NextResponse.json({ error: err instanceof Error ? err.message : 'verify failed' }, { status: 500 });
+    logError(err);
+    return NextResponse.json(
+      { error: 'Localnet verifier read failed. Check the Midnight indexer and contract address.' },
+      { status: 500 },
+    );
   }
 }

@@ -11,6 +11,11 @@ const schema = z.object({
   income: z.string().regex(/^\d+$/),
 });
 
+function logError(err: unknown): void {
+  const detail = err instanceof Error ? err.message : String(err);
+  console.error('[dev-holder/attest]', detail.slice(0, 1600));
+}
+
 export async function POST(req: Request): Promise<NextResponse> {
   if (!chainConfig()) {
     return NextResponse.json({ error: 'dev-holder mode disabled (no localnet config)' }, { status: 403 });
@@ -23,6 +28,10 @@ export async function POST(req: Request): Promise<NextResponse> {
     await devAttest(parsed.data.holderRef, parsed.data.pin, BigInt(parsed.data.income));
     return NextResponse.json({ ok: true });
   } catch (err) {
-    return NextResponse.json({ error: err instanceof Error ? err.message : 'attest failed' }, { status: 500 });
+    logError(err);
+    return NextResponse.json(
+      { error: 'Localnet attestation failed. Check issuer API and localnet configuration.' },
+      { status: 500 },
+    );
   }
 }

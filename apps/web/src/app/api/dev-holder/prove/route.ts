@@ -2,7 +2,7 @@
 // through the local proof server. Witness data never reaches the issuer API.
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { chainConfig, devProve } from '@/server/devHolder';
+import { chainConfig, devProve, DevHolderError } from '@/server/devHolder';
 
 export const runtime = 'nodejs';
 // Proof generation can take tens of seconds.
@@ -23,11 +23,21 @@ export async function POST(req: Request): Promise<NextResponse> {
     return NextResponse.json({ error: 'invalid request body' }, { status: 400 });
   }
   try {
-    const result = devProve(parsed.data.holderRef, parsed.data.pin, BigInt(parsed.data.threshold));
+    const result = await devProve(parsed.data.holderRef, parsed.data.pin, BigInt(parsed.data.threshold));
     return NextResponse.json({ ok: true, holderKey: result.holderKey });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'prove failed';
-    const code = ['NO_ATTESTATION', 'BELOW_THRESHOLD', 'PROOF_REPLAY'].includes(message) ? message : null;
-    return NextResponse.json({ error: message, code }, { status: code ? 409 : 500 });
+    const code = err instanceof DevHolderError ? err.code : null;
+    if (err instanceof DevHolderError && err.details) {
+      console.error(`[dev-holder/prove] ${err.code}: ${err.details.slice(-1200)}`);
+    }
+    const status = code === 'LOCALNET_PROOF_TIMEOUT'
+      ? 504
+      : code === 'LOCALNET_PROOF_UNAVAILABLE'
+        ? 503
+        : ['NO_ATTESTATION', 'BELOW_THRESHOLD', 'PROOF_REPLAY'].includes(code ?? '')
+          ? 409
+          : 500;
+    return NextResponse.json({ error: message, code }, { status });
   }
 }

@@ -119,7 +119,7 @@ async function waitForConnector(timeoutMs = 5_000): Promise<InitialAPI> {
     const api = midnight?.mnLace ?? (midnight ? Object.values(midnight)[0] : undefined);
     if (api) return api;
     if (Date.now() > deadline) {
-      throw new Error('Carteira Midnight Lace nao encontrada. A extensao esta instalada?');
+      throw new Error('Midnight Lace wallet was not found. Is the extension installed and unlocked?');
     }
     await new Promise((r) => setTimeout(r, 150));
   }
@@ -137,7 +137,7 @@ export async function openLaceSession(options: {
 }): Promise<LaceSession> {
   const { networkId, contractAddress, initialPrivateState, onFlow } = options;
 
-  onFlow?.('Conectando a carteira Lace...');
+  onFlow?.('Connecting to Lace wallet...');
   const initialAPI = await waitForConnector();
   const wallet = await initialAPI.connect(networkId);
   const status = await wallet.getConnectionStatus();
@@ -146,11 +146,11 @@ export async function openLaceSession(options: {
   }
   const config = await wallet.getConfiguration();
   if (!config.proverServerUri) {
-    throw new Error('A carteira nao forneceu o proof server. Configure-o na Lace.');
+    throw new Error('Lace did not provide a proof server. Configure it in the wallet.');
   }
   const addresses = await wallet.getShieldedAddresses();
   if (!addresses.shieldedCoinPublicKey || !addresses.shieldedEncryptionPublicKey) {
-    throw new Error('A carteira nao forneceu as chaves publicas necessarias.');
+    throw new Error('Lace did not provide the required public keys.');
   }
 
   const zkBase = `${window.location.origin}/zk/credential`;
@@ -172,7 +172,7 @@ export async function openLaceSession(options: {
     async balanceTx(
       tx: ledgerNs.Transaction<ledgerNs.SignatureEnabled, ledgerNs.Proof, ledgerNs.PreBinding>,
     ): Promise<ledgerNs.FinalizedTransaction> {
-      onFlow?.('Assinando a transacao na Lace...');
+      onFlow?.('Signing the transaction in Lace...');
       const serializedStr = bytesToHex(tx.serialize());
       // Lace expects (tx, options) — the extension appends {sender} as 3rd arg.
       const result = await (wallet as any).balanceUnsealedTransaction(serializedStr, {});
@@ -189,7 +189,7 @@ export async function openLaceSession(options: {
 
   const midnightProvider: MidnightProvider = {
     async submitTx(tx: ledgerNs.FinalizedTransaction): Promise<ledgerNs.TransactionId> {
-      onFlow?.('Enviando a transacao...');
+      onFlow?.('Submitting the transaction...');
       await wallet.submitTransaction(bytesToHex(tx.serialize()));
       const txId = tx.identifiers()[0];
       onFlow?.(undefined);
@@ -206,7 +206,7 @@ export async function openLaceSession(options: {
     midnightProvider,
   };
 
-  onFlow?.('Conectando ao contrato Gloam...');
+  onFlow?.('Connecting to the Gloam contract...');
   const compiledContract = CompiledContract.make<GloamContract>('credential', GloamCredential.Contract).pipe(
     CompiledContract.withWitnesses(witnesses),
     CompiledContract.withCompiledFileAssets(zkBase),
@@ -239,7 +239,7 @@ export async function proveIncomeAtLeast(
   pin: bigint,
   threshold: bigint,
 ): Promise<{ txId: string; blockHeight: number }> {
-  session.onFlow?.('Gerando a prova ZK (pode levar ate 1 min)...');
+  session.onFlow?.('Generating the ZK proof (this can take up to 1 min)...');
   await session.privateStateProvider.set(PRIVATE_STATE_ID, privateState);
 
   const finalized = await submitCallTx(session.providers, {

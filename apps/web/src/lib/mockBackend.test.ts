@@ -46,6 +46,18 @@ describe('MockCredentialBackend (mirrors the contract semantics)', () => {
     await expect(b.proveAtLeast('Ana', PIN, 3000n)).rejects.toBeInstanceOf(ProofReplayError);
   });
 
+  it('models the rental screening case: Ana can prove income >= R$6,000 without exposing R$8,500', async () => {
+    const b = await seeded(8500n);
+    await b.proveAtLeast('Ana', PIN, 6000n);
+    expect(await b.getProvenThreshold('Ana')).toBe(6000n);
+    expect(await b.getProvenThreshold('Ana')).not.toBe(8500n);
+  });
+
+  it('rejects the rental screening case when Ana is below the R$6,000 threshold', async () => {
+    const b = await seeded(5500n);
+    await expect(b.proveAtLeast('Ana', PIN, 6000n)).rejects.toBeInstanceOf(BelowThresholdError);
+  });
+
   it('keeps the HIGHEST proven threshold regardless of order', async () => {
     const b = await seeded();
     await b.proveAtLeast('Ana', PIN, 4000n);
