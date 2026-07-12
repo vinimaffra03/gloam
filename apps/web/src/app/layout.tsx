@@ -3,13 +3,16 @@ import type { ReactNode } from 'react';
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Gloam — private credentials',
-  description: 'Prove a fact — revealing only the fact. Selective-disclosure credentials on Midnight.',
+  title: 'Gloam - private proof-of-income',
+  description: 'Private proof-of-income for rental and credit eligibility, built on Midnight.',
+  icons: {
+    icon: '/favicon.svg',
+  },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="pt-BR">
+    <html lang="en">
       <body>{children}</body>
     </html>
   );

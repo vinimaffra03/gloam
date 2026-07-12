@@ -14,10 +14,14 @@
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint .",
-    "verify": "pnpm --filter @gloam/domain --filter @gloam/contract build && pnpm typecheck && pnpm lint && pnpm test && pnpm --filter @gloam/web build",
+    "verify": "pnpm --filter @gloam/domain --filter @gloam/contract --filter @gloam/api build && pnpm typecheck && pnpm lint && pnpm test && pnpm --filter @gloam/web build",
     "contract:compile": "pnpm --filter @gloam/contract compact",
+    "localnet:reset": "node scripts/localnet-sdk.mjs reset",
+    "localnet:deploy": "node scripts/localnet-sdk.mjs deploy",
     "localnet:e2e": "node scripts/localnet-e2e.mjs",
-    "testnet:deploy": "node scripts/testnet-deploy.mjs"
+    "testnet:address": "node packages/contract/scripts/testnet-sdk.mjs address",
+    "testnet:balance": "node packages/contract/scripts/testnet-sdk.mjs balance",
+    "testnet:deploy": "node packages/contract/scripts/testnet-sdk.mjs deploy"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

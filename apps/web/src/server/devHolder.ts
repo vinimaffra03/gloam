@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import {
   GloamReadClient,
   deriveHolderIdentity,
@@ -36,6 +36,96 @@ interface StoredAttestation {
   annX: string;
   annY: string;
   response: string;
+}
+
+export class DevHolderError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly details?: string,
+  ) {
+    super(message);
+    this.name = 'DevHolderError';
+  }
+}
+
+const DEFAULT_PROOF_TIMEOUT_MS = 120_000;
+
+function proofTimeoutMs(): number {
+  const raw = Number(process.env.GLOAM_PROOF_TIMEOUT_MS ?? DEFAULT_PROOF_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_PROOF_TIMEOUT_MS;
+}
+
+function appendCapped(current: string, chunk: string, max = 20_000): string {
+  const next = current + chunk;
+  return next.length > max ? next.slice(-max) : next;
+}
+
+function killProcessTree(pid: number | undefined): void {
+  if (!pid) return;
+  if (process.platform === 'win32') {
+    const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    killer.on('error', () => undefined);
+    return;
+  }
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    // Process may already have exited.
+  }
+}
+
+function runMidnightCli(command: string, args: string[], env: Record<string, string>): Promise<{ output: string; status: number | null }> {
+  const timeoutMs = proofTimeoutMs();
+
+  return new Promise((resolve, reject) => {
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+
+    const child = spawn(command, args, {
+      cwd: contractDir(),
+      env: { ...process.env, ...env },
+      windowsHide: true,
+    });
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killProcessTree(child.pid);
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // The process tree killer may have already won the race.
+      }
+    }, timeoutMs);
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdout = appendCapped(stdout, chunk.toString('utf8'));
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr = appendCapped(stderr, chunk.toString('utf8'));
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on('close', (status) => {
+      clearTimeout(timer);
+      const output = `${stdout}\n${stderr}`.trim();
+      if (timedOut) {
+        reject(new DevHolderError(
+          'LOCALNET_PROOF_TIMEOUT',
+          `Localnet proof generation timed out after ${Math.round(timeoutMs / 1000)}s. Check Docker localnet, indexer, proof server, and wallet CLI health before trying again.`,
+          output,
+        ));
+        return;
+      }
+      resolve({ output, status });
+    });
+  });
 }
 
 // Merge every .env.local from cwd up to the monorepo root (deeper files win),
@@ -182,14 +272,14 @@ export interface DevProveResult {
   holderKey: string;
 }
 
-export function devProve(holderRef: string, pin: number, threshold: bigint): DevProveResult {
+export async function devProve(holderRef: string, pin: number, threshold: bigint): Promise<DevProveResult> {
   const config = chainConfig();
   if (!config) throw new Error('dev-holder disabled: localnet config not found');
 
   const store = loadStore();
   const record = store[storeKey(holderRef, pin)];
   if (!record) {
-    throw new Error('NO_ATTESTATION');
+    throw new DevHolderError('NO_ATTESTATION', 'NO_ATTESTATION');
   }
 
   const secret = holderSecret(config, holderRef);
@@ -212,25 +302,33 @@ export function devProve(holderRef: string, pin: number, threshold: bigint): Dev
   const npxCli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npx-cli.js');
   const command = existsSync(npxCli) ? process.execPath : process.platform === 'win32' ? 'npx.cmd' : 'npx';
   const prefix = existsSync(npxCli) ? [npxCli] : [];
-  const cp = spawnSync(command, [...prefix, ...args], {
-    cwd: contractDir(),
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GLOAM_USER_SECRET_HEX: secretHex,
-      GLOAM_ATTESTED_INCOME: record.income,
-      GLOAM_ATTESTATION_PROVIDER_ID: String(record.providerId),
-      GLOAM_ATTESTATION_ANN_X: record.annX,
-      GLOAM_ATTESTATION_ANN_Y: record.annY,
-      GLOAM_ATTESTATION_RESPONSE: record.response,
-    },
+  const { output, status } = await runMidnightCli(command, [...prefix, ...args], {
+    GLOAM_USER_SECRET_HEX: secretHex,
+    GLOAM_ATTESTED_INCOME: record.income,
+    GLOAM_ATTESTATION_PROVIDER_ID: String(record.providerId),
+    GLOAM_ATTESTATION_ANN_X: record.annX,
+    GLOAM_ATTESTATION_ANN_Y: record.annY,
+    GLOAM_ATTESTATION_RESPONSE: record.response,
   });
-  if (cp.error) throw cp.error;
-  if (cp.status !== 0) {
-    const output = `${cp.stdout ?? ''}\n${cp.stderr ?? ''}`;
-    if (/Income below requested threshold|failed assert/i.test(output)) throw new Error('BELOW_THRESHOLD');
-    if (/already issued/i.test(output)) throw new Error('PROOF_REPLAY');
-    throw new Error(`proof submission failed:\n${output.trim().slice(-800)}`);
+  if (status !== 0) {
+    if (/Income below requested threshold|failed assert/i.test(output)) {
+      throw new DevHolderError('BELOW_THRESHOLD', 'BELOW_THRESHOLD', output);
+    }
+    if (/already issued/i.test(output)) {
+      throw new DevHolderError('PROOF_REPLAY', 'PROOF_REPLAY', output);
+    }
+    if (/docker|dockerDesktopLinuxEngine|ECONNREFUSED|TLS|indexer|proof server|daemon|connect/i.test(output)) {
+      throw new DevHolderError(
+        'LOCALNET_PROOF_UNAVAILABLE',
+        'Local Midnight services are not ready. Start Docker localnet, indexer, and proof server, then try again.',
+        output,
+      );
+    }
+    throw new DevHolderError(
+      'LOCALNET_PROOF_FAILED',
+      'Localnet proof submission failed. Check localnet services and server logs.',
+      output,
+    );
   }
   return { holderKey: identity.publicKeyHex };
 }
