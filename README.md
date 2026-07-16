@@ -3,7 +3,7 @@
 Private proof of monthly BRL income for proptech eligibility, built on
 [Midnight](https://midnight.network).
 
-## Sprint 1 Hypothesis
+## MVP Hypothesis
 
 Gloam validates one narrow hypothesis: a proptech verifier can check
 `monthly BRL income >= its threshold` without receiving the applicant's exact
@@ -53,14 +53,15 @@ exact equality with the expected `claimKey`, `thresholdMinor`,
 
 ## Status
 
-| Surface | Sprint 1 truth |
+| Surface | Current truth |
 |---|---|
 | Contract V1.1 generated contract and simulator | Compiled simulator tests are green |
-| Issuer API | `/attest` and `/issuer/public-key` exist; no database or auth |
-| Contract V1.1 localnet | Green on 2026-07-15 after clean reset, deploy, real proof, and exact typed claim read |
+| API | NestJS issuer plus authenticated verification-request lifecycle backed by private Postgres |
+| Contract V1.1 localnet | Green on 2026-07-16 after clean reset, deploy, real proof, and exact typed claim read |
 | Preprod and Lace live flow | Blocked and unverified |
-| Product `/verifier` and `/prove` | Planned for Sprint 2/3; not implemented |
-| Supabase, product auth, and persistence | Planned for Sprint 2/3; not implemented |
+| Product `/login` and `/verifier` | Implemented for an invited local pilot operator |
+| Product `/prove` and chain confirmation | Sprint 3; not implemented |
+| Supabase auth and persistence | Local-only, reproducible, and browser/integration tested; hosted setup is not claimed |
 
 The existing web `CredentialBackend`, mock/localnet/Lace implementations, Lace
 `localStorage`, and local `dev-holder` routes support `/demo` only. They are
@@ -73,9 +74,10 @@ packages/
   contract/   Contract V1.1, generated bindings, witnesses, simulator tests
   domain/     Framework-free value objects and strict wire schemas
 apps/
-  api/        Sprint 1 issuer signing service
-  web/        Existing /demo-only UI and proof harnesses
-scripts/      Localnet and preprod development harnesses
+  api/        Modular issuer and verification-request service
+  web/        Landing, /demo, login, and verifier portal
+scripts/      Supabase, localnet, and preprod development harnesses
+supabase/     Local config and private-schema migrations
 ```
 
 Start with the [visual product blueprint](./VISUAL_BLUEPRINT.md) for the product
@@ -90,6 +92,9 @@ source of truth for claims and validation status.
 corepack enable
 pnpm install
 pnpm --filter @gloam/contract test
+pnpm verify
+pnpm supabase:test
+pnpm supabase:e2e
 ```
 
 After a Compact change, compile before accepting simulator results:

@@ -36,8 +36,8 @@ describe('demo-only Contract V1.1 seam', () => {
     expect(proveRoute).not.toMatch(/\bpin\b/i);
   });
 
-  it('does not create later-sprint product proof routes', () => {
-    expect(existsSync(join(webRoot, 'src', 'app', 'verifier'))).toBe(false);
+  it('keeps the Sprint 2 verifier portal separate from the Sprint 3 holder proof route', () => {
+    expect(existsSync(join(webRoot, 'src', 'app', 'verifier'))).toBe(true);
     expect(existsSync(join(webRoot, 'src', 'app', 'prove'))).toBe(false);
   });
 });

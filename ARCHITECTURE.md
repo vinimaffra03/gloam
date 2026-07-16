@@ -6,7 +6,7 @@ MVP delivery status.
 
 ## Scope
 
-Gloam Sprint 1 validates one proptech hypothesis:
+Gloam validates one proptech hypothesis:
 `monthly BRL income >= verifier threshold` can be proven without disclosing raw
 income or source documents. The contract is deliberately specific, not a
 general credential layer.
@@ -41,7 +41,11 @@ wall clock or the product's revocation/request database. `validUntil` is an
 exclusive Unix-seconds boundary, but the circuit can only require it to be
 positive.
 
-The Sprint 2/3 verification API must:
+The verification API policy is split across Sprint 2 and Sprint 3. Sprint 2
+owns request metadata, expiry, revocation, token authorization, and membership
+isolation. Sandbox issuance signs the fixed Ana attestation before an atomic
+compare-and-set binds `claimKey`; signer failure or a concurrent revoke leaves
+the request unbound. Sprint 3 adds API-owned chain reads and must:
 
 - load the expected request by claim key;
 - require exact equality for `claimKey`, `thresholdMinor`, `credentialType`,
@@ -58,16 +62,19 @@ A higher threshold is not a substitute for exact request metadata.
   cannot import app, React, Next, Nest, or Midnight runtime code.
 - `packages/contract`: Compact source, generated bindings, prover witnesses,
   typed reads, and simulator tests. It cannot import API or web code.
-- `apps/api`: Sprint 1 issuer service. It signs attestations and exposes provider
-  public data; it does not generate holder proofs.
-- `apps/web`: existing `/demo` surface only.
+- `apps/api`: NestJS modular monolith with auth, private persistence,
+  verification lifecycle, and the sandbox issuer. It never generates holder
+  proofs.
+- `apps/web`: `/demo` remains isolated; `/login` and `/verifier` are product
+  surfaces that communicate with Nest through a server-only client.
 
 The current web `CredentialBackend`, its mock/localnet/Lace implementations,
 Lace `localStorage`, and the local `dev-holder` routes are `/demo`-only tools.
 They are never product architecture.
 
-Product `/verifier` and `/prove`, Supabase persistence, authentication, durable
-request state, and revocation policy are Sprint 2/3 and are not implemented.
+Product `/verifier`, Supabase persistence, magic-link authentication, durable
+request state, expiry, and revocation are implemented. `/prove`, wallet custody,
+proof submission, and API-owned chain confirmation remain outside Sprint 2.
 
 ## TDD And Generated Code
 
@@ -89,8 +96,12 @@ there.
 ## Validation Gates
 
 - Compiled simulator tests: green for Contract V1.1.
-- Contract V1.1 localnet: green on 2026-07-15 after clean reset/deploy and an
+- Contract V1.1 localnet: green on 2026-07-16 after clean reset/deploy and an
   exact typed metadata read from a real proof.
+- Sprint 2 persistence/API: exercised against reset local Postgres by
+  `pnpm supabase:test`.
+- Sprint 2 browser flow: exercised through Mailpit magic links by
+  `pnpm supabase:e2e` on desktop and mobile.
 - Preprod: blocked/unverified.
 - Lace live flow: blocked/unverified.
 

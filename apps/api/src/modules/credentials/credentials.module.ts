@@ -25,5 +25,6 @@ import { SchnorrSignerAdapter } from './infrastructure/crypto/schnorr-signer.ada
       inject: [SIGNER_PORT],
     },
   ],
+  exports: [IssueAttestationUseCase],
 })
 export class CredentialsModule {}

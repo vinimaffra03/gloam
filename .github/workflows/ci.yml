@@ -22,27 +22,44 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      # Workspace packages export from dist/; build them before typecheck/tests
-      # so a clean clone resolves @gloam/domain and @gloam/contract.
-      - name: Build workspace packages
-        run: pnpm --filter @gloam/domain --filter @gloam/contract build
-
-      - name: Lint boundaries
-        run: pnpm lint
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Test
-        run: pnpm -r test
-
-      - name: Build web
-        run: pnpm --filter @gloam/web build
-
-      - name: Build packages from generated Compact bindings
-        run: pnpm build
+      - name: Verify unit, boundaries, types, API and web builds
+        run: pnpm verify
 
       # The Compact compiler is installed in the Midnight WSL/toolchain image,
       # not from npm. Before deploy/testnet work, run this locally or in a
       # Midnight-enabled CI image:
       #   pnpm --filter @gloam/contract compact
+
+  product-integration:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Enable pnpm
+        run: corepack enable
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Start local Supabase
+        run: pnpm supabase:start
+
+      - name: Test private Postgres integration
+        run: pnpm supabase:test
+
+      - name: Test invited verifier journey
+        run: pnpm test:e2e
+
+      - name: Stop local Supabase
+        if: always()
+        run: pnpm supabase:stop

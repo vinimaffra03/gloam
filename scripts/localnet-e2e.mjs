@@ -149,8 +149,8 @@ function e2eThreshold(incomeMajor) {
 
 async function main() {
   const localEnv = parseDotEnv(envFile);
-  const apiPort = localEnv.API_PORT ?? '3001';
-  const apiUrl = localEnv.NEXT_PUBLIC_ISSUER_API_URL ?? `http://localhost:${apiPort}`;
+  const apiPort = process.env.GLOAM_E2E_ISSUER_API_PORT ?? '3011';
+  const apiUrl = process.env.GLOAM_E2E_ISSUER_API_URL ?? `http://127.0.0.1:${apiPort}`;
   const providerKeyFile = must(localEnv.PROVIDER_KEY_FILE, 'PROVIDER_KEY_FILE');
   const contractAddress = must(localEnv.MIDNIGHT_CONTRACT_ADDRESS, 'MIDNIGHT_CONTRACT_ADDRESS');
   const wallet = localEnv.MIDNIGHT_WALLET ?? 'gloam-dev';
@@ -182,7 +182,11 @@ async function main() {
   );
   const claimIdentity = deriveClaimIdentity(userSecret, requestScope);
 
-  const apiProcess = await ensureApi(apiUrl, { API_PORT: apiPort, PROVIDER_KEY_FILE: providerKeyFile });
+  const apiProcess = await ensureApi(apiUrl, {
+    API_PORT: apiPort,
+    PROVIDER_KEY_FILE: providerKeyFile,
+    GLOAM_DEV_ISSUER_ENABLED: 'true',
+  });
   try {
     const attestation = await postJson(`${apiUrl}/attest`, {
       incomeMinor: incomeMinor.toString(),

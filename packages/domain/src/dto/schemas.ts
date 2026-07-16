@@ -14,6 +14,11 @@ const uint64DecimalString = decimalBigintString
   .max(20, 'must fit in Uint<64>')
   .refine((value) => BigInt(value) <= UINT64_MAX, 'must fit in Uint<64>');
 
+const positiveUint64DecimalString = uint64DecimalString.refine(
+  (value) => BigInt(value) > 0n,
+  'must be greater than zero',
+);
+
 const hex32String = z
   .string()
   .regex(/^(?:0x)?[0-9a-fA-F]{64}$/, 'must be exactly 32 bytes encoded as hex')
@@ -81,3 +86,75 @@ export type PublicIncomeClaim = z.infer<typeof publicIncomeClaimSchema>;
 
 export const provenClaimViewSchema = publicIncomeClaimSchema;
 export type ProvenClaimView = PublicIncomeClaim;
+
+export const verificationStatusSchema = z.enum(['pending', 'verified', 'expired', 'revoked']);
+export type VerificationStatus = z.infer<typeof verificationStatusSchema>;
+
+const verificationRequestFields = {
+  id: z.string().uuid(),
+  status: verificationStatusSchema,
+  credentialType: credentialTypeSchema,
+  thresholdMinor: positiveUint64DecimalString,
+  requestScope: hex32String,
+  providerId: z.number().int().min(0).max(65535),
+  validUntil: positiveUint64DecimalString,
+  claimKey: hex32String.nullable(),
+};
+
+export const verificationRequestSchema = z
+  .object({
+    ...verificationRequestFields,
+    createdAt: z.string().datetime({ offset: true }),
+  })
+  .strict();
+export type VerificationRequestDTO = z.infer<typeof verificationRequestSchema>;
+
+export const createVerificationRequestRequestSchema = z
+  .object({ thresholdMinor: positiveUint64DecimalString })
+  .strict();
+export type CreateVerificationRequestRequest = z.infer<
+  typeof createVerificationRequestRequestSchema
+>;
+
+export const createVerificationRequestResponseSchema = z
+  .object({
+    request: verificationRequestSchema,
+    holderUrl: z.string().url(),
+  })
+  .strict();
+export type CreateVerificationRequestResponse = z.infer<
+  typeof createVerificationRequestResponseSchema
+>;
+
+export const publicVerificationRequestSchema = z.object(verificationRequestFields).strict();
+export type PublicVerificationRequestDTO = z.infer<typeof publicVerificationRequestSchema>;
+
+export const sandboxAttestationRequestSchema = z.object({ claimKey: hex32String }).strict();
+export type SandboxAttestationRequest = z.infer<typeof sandboxAttestationRequestSchema>;
+
+export const meResponseSchema = z
+  .object({
+    user: z
+      .object({
+        id: z.string().uuid(),
+        email: z.string().email().nullable(),
+      })
+      .strict(),
+    organization: z
+      .object({
+        id: z.string().uuid(),
+        name: z.string().trim().min(1),
+        role: z.literal('operator'),
+      })
+      .strict(),
+  })
+  .strict();
+export type MeResponse = z.infer<typeof meResponseSchema>;
+
+export const apiErrorSchema = z
+  .object({
+    code: z.string().regex(/^[A-Z][A-Z0-9_]*$/),
+    message: z.string().min(1),
+  })
+  .strict();
+export type ApiError = z.infer<typeof apiErrorSchema>;

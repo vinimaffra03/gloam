@@ -19,14 +19,21 @@
     "@nestjs/common": "^11.0.1",
     "@nestjs/core": "^11.0.1",
     "@nestjs/platform-express": "^11.0.1",
+    "@supabase/supabase-js": "2.110.7",
+    "drizzle-orm": "0.45.2",
+    "pg": "8.22.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@nestjs/testing": "11.1.27",
     "@types/express": "^5.0.0",
     "@types/node": "^25.0.1",
+    "@types/pg": "8.20.0",
+    "@types/supertest": "7.2.1",
     "shx": "^0.4.0",
+    "supertest": "7.2.2",
     "tsx": "4.20.6",
     "typescript": "^5.9.3",
     "vitest": "^4.0.15"

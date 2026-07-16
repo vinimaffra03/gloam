@@ -1,0 +1,189 @@
+import { randomUUID } from 'node:crypto';
+import { CredentialType } from '@gloam/domain';
+import { Pool } from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { PgDatabaseService } from '../modules/persistence/infrastructure/drizzle/pg-database.service.js';
+import type { VerificationRecord } from '../modules/verification/application/ports/verification-repository.port.js';
+import { PgVerificationRepository } from '../modules/verification/infrastructure/persistence/pg-verification.repository.js';
+
+const databaseUrl = process.env.GLOAM_DATABASE_URL;
+const describeDatabase = databaseUrl ? describe : describe.skip;
+
+describeDatabase('PgVerificationRepository integration', () => {
+  const pool = new Pool({ connectionString: databaseUrl });
+  const database = new PgDatabaseService();
+  const repository = new PgVerificationRepository(database);
+  const userA = randomUUID();
+  const userB = randomUUID();
+  const organizationA = randomUUID();
+  const organizationB = randomUUID();
+  let sequence = 0;
+
+  beforeAll(async () => {
+    await createAuthUser(pool, userA, `operator-a-${userA}@gloam.local`);
+    await createAuthUser(pool, userB, `operator-b-${userB}@gloam.local`);
+    await pool.query(
+      `insert into gloam_private.organizations (id, name) values ($1, 'Pilot A'), ($2, 'Pilot B')`,
+      [organizationA, organizationB],
+    );
+    await pool.query(
+      `insert into gloam_private.organization_members (organization_id, user_id)
+       values ($1, $2), ($3, $4)`,
+      [organizationA, userA, organizationB, userB],
+    );
+  });
+
+  beforeEach(async () => {
+    await pool.query(`delete from gloam_private.verification_requests where organization_id in ($1, $2)`, [
+      organizationA,
+      organizationB,
+    ]);
+  });
+
+  afterAll(async () => {
+    await pool.query(`delete from gloam_private.organizations where id in ($1, $2)`, [
+      organizationA,
+      organizationB,
+    ]);
+    await pool.query(`delete from auth.users where id in ($1, $2)`, [userA, userB]);
+    await database.onApplicationShutdown();
+    await pool.end();
+  });
+
+  it('keeps the schema private, constrained, and protected by RLS', async () => {
+    const security = await pool.query<{
+      table_name: string;
+      row_security: boolean;
+      anon_usage: boolean;
+      authenticated_usage: boolean;
+    }>(`
+      select
+        c.relname as table_name,
+        c.relrowsecurity as row_security,
+        has_schema_privilege('anon', 'gloam_private', 'usage') as anon_usage,
+        has_schema_privilege('authenticated', 'gloam_private', 'usage') as authenticated_usage
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'gloam_private' and c.relkind = 'r'
+    `);
+    expect(security.rows).toHaveLength(5);
+    expect(security.rows.every((row) => row.row_security)).toBe(true);
+    expect(security.rows.every((row) => !row.anon_usage && !row.authenticated_usage)).toBe(true);
+
+    const invalid = makeRecord({ requestScope: new Uint8Array(31) });
+    try {
+      await repository.create(invalid);
+      throw new Error('Expected the bytea length constraint to reject the request.');
+    } catch (error) {
+      expect((error as { cause?: { code?: string } }).cause?.code).toBe('23514');
+    }
+  });
+
+  it('stores only the token hash and enforces organization isolation', async () => {
+    const created = await repository.create(makeRecord());
+    const stored = await pool.query<{ token_hash: Buffer }>(
+      `select token_hash from gloam_private.verification_requests where id = $1`,
+      [created.id],
+    );
+    expect(new Uint8Array(stored.rows[0]?.token_hash ?? [])).toEqual(created.tokenHash);
+
+    const columns = await pool.query<{ column_name: string }>(`
+      select column_name from information_schema.columns
+      where table_schema = 'gloam_private' and table_name = 'verification_requests'
+    `);
+    expect(columns.rows.map((row) => row.column_name)).not.toEqual(
+      expect.arrayContaining(['holder_token', 'income_minor', 'attestation', 'signature']),
+    );
+    await expect(
+      repository.findByOrganization(organizationB, created.id, 1_800_000_000n),
+    ).resolves.toBeUndefined();
+  });
+
+  it('expires before reads and allows only a pending request to revoke', async () => {
+    const expired = await repository.create(makeRecord({ validUntil: 1_700_000_000n }));
+    const loaded = await repository.findByOrganization(
+      organizationA,
+      expired.id,
+      1_800_000_000n,
+    );
+    expect(loaded?.status).toBe('expired');
+    await expect(
+      repository.revoke(organizationA, expired.id, userA, 1_800_000_000n),
+    ).resolves.toMatchObject({ kind: 'not-pending', status: 'expired' });
+
+    const pending = await repository.create(makeRecord({ validUntil: 1_900_000_000n }));
+    await expect(
+      repository.revoke(organizationA, pending.id, userA, 1_800_000_000n),
+    ).resolves.toMatchObject({ kind: 'revoked', request: { status: 'revoked' } });
+    await expect(
+      repository.revoke(organizationA, pending.id, userA, 1_800_000_000n),
+    ).resolves.toMatchObject({ kind: 'not-pending', status: 'revoked' });
+  });
+
+  it('binds one claim key atomically and makes same-key retries idempotent', async () => {
+    const created = await repository.create(makeRecord());
+    const firstKey = new Uint8Array(32).fill(0x71);
+    const secondKey = new Uint8Array(32).fill(0x72);
+    const raced = await Promise.all([
+      repository.bindClaimKeyByHolderToken(created.id, created.tokenHash, firstKey, 1_800_000_000n),
+      repository.bindClaimKeyByHolderToken(created.id, created.tokenHash, secondKey, 1_800_000_000n),
+    ]);
+    expect(raced.map((result) => result.kind).sort()).toEqual(['bound', 'claim-key-conflict']);
+    const winner = raced.find((result) => result.kind === 'bound');
+    if (!winner || winner.kind !== 'bound' || !winner.request.claimKey) {
+      throw new Error('Expected one claim key winner.');
+    }
+    await expect(
+      repository.bindClaimKeyByHolderToken(
+        created.id,
+        created.tokenHash,
+        winner.request.claimKey,
+        1_800_000_000n,
+      ),
+    ).resolves.toMatchObject({ kind: 'bound' });
+  });
+
+  it('does not distinguish a wrong token from a missing request', async () => {
+    const created = await repository.create(makeRecord());
+    const wrongHash = new Uint8Array(32).fill(0xff);
+    await expect(
+      repository.findPublicByHolderToken(created.id, wrongHash, 1_800_000_000n),
+    ).resolves.toEqual({ kind: 'unauthorized' });
+    await expect(
+      repository.findPublicByHolderToken(randomUUID(), wrongHash, 1_800_000_000n),
+    ).resolves.toEqual({ kind: 'unauthorized' });
+  });
+
+  function makeRecord(overrides: Partial<VerificationRecord> = {}): VerificationRecord {
+    sequence += 1;
+    return {
+      id: randomUUID(),
+      organizationId: organizationA,
+      createdBy: userA,
+      status: 'pending',
+      credentialType: CredentialType.MONTHLY_INCOME_BRL,
+      thresholdMinor: 600000n,
+      requestScope: new Uint8Array(32).fill(sequence),
+      tokenHash: new Uint8Array(32).fill(sequence + 100),
+      claimKey: null,
+      providerId: 1,
+      validUntil: 1_900_000_000n,
+      createdAt: new Date('2026-07-16T12:00:00.000Z'),
+      ...overrides,
+    };
+  }
+});
+
+async function createAuthUser(pool: Pool, id: string, email: string): Promise<void> {
+  await pool.query(
+    `insert into auth.users (
+       instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+       raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+       confirmation_token, email_change, email_change_token_new, recovery_token
+     ) values (
+       '00000000-0000-0000-0000-000000000000', $1, 'authenticated', 'authenticated', $2, '', now(),
+       '{}', '{}', now(), now(), '', '', '', ''
+     )`,
+    [id, email],
+  );
+}

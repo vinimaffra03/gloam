@@ -2,7 +2,7 @@
 
 ## Privacy Claim
 
-Gloam Sprint 1 proves one fact for proptech:
+Gloam proves one fact for proptech:
 `monthly BRL income >= verifier threshold`. It keeps exact income and source
 documents out of the verifier-facing public claim.
 
@@ -65,8 +65,11 @@ The product verification API must fail closed by:
 - rejecting when server time is at or past `validUntil`; and
 - checking current provider/attestation revocation before accepting the claim.
 
-These API checks and their persistence are Sprint 2/3 work and are not
-implemented in Sprint 1.
+Sprint 2 implements private request persistence, token hashing, membership
+isolation, expiry, and revocation. Sandbox issuance signs before atomically
+binding `claimKey`, so signer failure cannot leave a request stuck and a
+concurrent revoke or conflicting key fails closed. Exact chain-claim comparison
+and the `verified` transition remain Sprint 3 work.
 
 ## Trust And Limits
 
@@ -86,7 +89,7 @@ The existing web `CredentialBackend`, mock/localnet/Lace implementations, Lace
 `localStorage` is not acceptable product custody, and the dev-holder process is
 not a product proving service.
 
-Product `/verifier` and `/prove` routes, Supabase, authentication, encrypted
-holder storage, durable request/revocation state, and policy enforcement are
-planned for Sprint 2/3 and are not implemented. Preprod and the Lace live path
-remain blocked/unverified.
+Product `/login` and `/verifier`, local Supabase authentication, private request
+persistence, and request/revocation policy are implemented. `/prove`, holder
+wallet state, chain confirmation, and hosted Supabase are not implemented.
+Preprod and Lace live remain blocked/unverified.

@@ -4,7 +4,7 @@ This file is the source of truth for product claims and validation status.
 
 ## Product Hypothesis
 
-Sprint 1 validates one hypothesis: a proptech verifier can check
+The MVP validates one hypothesis: a proptech verifier can check
 `monthly BRL income >= verifier threshold` without collecting raw income or
 source documents.
 
@@ -15,7 +15,7 @@ source documents.
 - Predicate: `incomeMinor >= thresholdMinor` only.
 - Protocol money: integer BRL centavos. R$6,000.00 is `600000`.
 
-Do not position Sprint 1 as a general credential layer, credit product, or
+Do not position the MVP as a general credential layer, credit product, or
 decision engine.
 
 ## Contract V1.1 Truth
@@ -43,7 +43,9 @@ enforce current time or off-chain revocation.
 The product verification API must compare all public claim metadata exactly to
 the stored request expectation, reject `now >= validUntil`, and reject revoked
 providers/attestations. It must not accept a merely higher threshold or a claim
-from a different request, type, validity, or provider.
+from a different request, type, validity, or provider. Sandbox issuance signs
+first and then atomically binds the request `claimKey`; signer failure and
+concurrent state changes fail closed.
 
 ## Current Status
 
@@ -54,19 +56,23 @@ Allowed claims:
   provider key.
 - Domain types enforce centavos, one credential type, 32-byte scopes/keys, and
   strict public/private DTO boundaries.
-- Contract V1.1 localnet is green on 2026-07-15. A clean reset/deploy registered
+- Contract V1.1 localnet is green on 2026-07-16. A clean reset/deploy registered
   provider `1`, and `pnpm localnet:e2e` generated a real proof and matched the
   exact typed claim metadata on contract
-  `9eb4025305b363153c80636fde7b2dd87fa1f7ccf1dc59522244e6454aca2771`.
+  `ebba047b53910764af9432d83721ae70b670be059f020a1b20218ecdf05c13e7`.
 - Preprod and the Lace live path remain blocked/unverified.
+- Sprint 2 adds local Supabase Auth and private Postgres persistence, an invited
+  verifier portal at `/verifier`, request creation/list/detail/revocation, and
+  holder-token-scoped sandbox issuance. Product browser and database gates run
+  through `pnpm supabase:e2e` and `pnpm supabase:test`.
 
 Prohibited claims:
 
 - No "preprod live", "testnet live", or "Lace live" until a public deployment
   and browser verification pass.
 - No "production ready".
-- No claim that `/verifier`, `/prove`, Supabase, product auth, or product
-  persistence exists. Those are Sprint 2/3 work.
+- No claim that `/prove`, product wallet/proving, API-owned chain confirmation,
+  hosted Supabase, or public preprod exists. Those are Sprint 3/4 work.
 - No PIN-based identity, global holder record, or highest-threshold semantics.
 - No issuer anonymity claim; `providerId` and provider keys may be public.
 - No legal, tenant-screening, credit-approval, or document-replacement claim.
@@ -81,9 +87,10 @@ The existing `CredentialBackend`, mock/localnet/Lace implementations, Lace
 the product architecture, custody model, authentication model, or persistence
 model.
 
-Product `/verifier` and `/prove` flows, Supabase-backed request state,
-authentication, durable persistence, revocation state, and verifier policy
-checks are Sprint 2/3 and are not implemented.
+Product `/verifier`, Supabase-backed request state, authentication, durable
+persistence, expiry, revocation, and sandbox attestation are implemented in
+Sprint 2. `/prove`, wallet/proof submission, and API-owned Midnight confirmation
+remain Sprint 3 work.
 
 ## TDD And Boundaries
 
@@ -96,7 +103,8 @@ checks are Sprint 2/3 and are not implemented.
   provided or invokes `compact` through WSL.
 - `packages/domain` stays framework-free.
 - `packages/contract` does not depend on app frameworks.
-- `apps/api` is an issuer service in Sprint 1 and must not prove for holders.
+- `apps/api` is a modular issuer and verification service; it must not prove for
+  holders or trust browser-submitted verification outcomes.
 - `/demo` tooling must not leak into the Sprint 2/3 product boundary.
 
 Current gates:
@@ -105,10 +113,12 @@ Current gates:
 pnpm --filter @gloam/domain test
 pnpm --filter @gloam/contract test
 pnpm --filter @gloam/api test
+pnpm supabase:test
+pnpm supabase:e2e
 pnpm --filter @gloam/contract test:compile  # required after Compact changes
 ```
 
 Localnet is claimable only for a fresh Contract V1.1 deployment followed by
 `GLOAM_PROOF_TIMEOUT_MS=120000 pnpm localnet:e2e` with exact public metadata
-checks passing. That gate passed locally on 2026-07-15; rerun it after any
+checks passing. That gate passed locally on 2026-07-16; rerun it after any
 contract or generated-binding change.

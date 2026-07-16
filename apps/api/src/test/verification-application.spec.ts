@@ -1,0 +1,234 @@
+import { CredentialType } from '@gloam/domain';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  MembershipConflictError,
+  MembershipRequiredError,
+  ClaimKeyConflictError,
+  InvalidHolderTokenError,
+  VerificationRequestNotPendingError,
+} from '../modules/verification/application/errors.js';
+import type {
+  BindClaimKeyResult,
+  Membership,
+  PublicRequestResult,
+  RevokeRequestResult,
+  VerificationRecord,
+  VerificationRepository,
+} from '../modules/verification/application/ports/verification-repository.port.js';
+import type { RandomSource } from '../modules/verification/application/ports/random-source.port.js';
+import type { TokenHasher } from '../modules/verification/application/ports/token-hasher.port.js';
+import type { SandboxAttestationIssuer } from '../modules/verification/application/ports/sandbox-attestation-issuer.port.js';
+import { VerificationApplicationService } from '../modules/verification/application/verification-application.service.js';
+
+const USER_ID = '10000000-0000-4000-8000-000000000001';
+const ORG_ID = '20000000-0000-4000-8000-000000000002';
+const REQUEST_ID = '30000000-0000-4000-8000-000000000003';
+const REQUEST_SCOPE = new Uint8Array(32).fill(0x11);
+const TOKEN_BYTES = new Uint8Array(32).fill(0x22);
+const HOLDER_TOKEN = Buffer.from(TOKEN_BYTES).toString('base64url');
+const TOKEN_HASH = new Uint8Array(32).fill(0x33);
+const CLAIM_KEY = '44'.repeat(32);
+const NOW = new Date('2026-07-16T12:00:00.000Z');
+
+const membership: Membership = {
+  userId: USER_ID,
+  organizationId: ORG_ID,
+  organizationName: 'Gloam Pilot',
+  role: 'operator',
+};
+
+function record(overrides: Partial<VerificationRecord> = {}): VerificationRecord {
+  return {
+    id: REQUEST_ID,
+    organizationId: ORG_ID,
+    createdBy: USER_ID,
+    status: 'pending',
+    credentialType: CredentialType.MONTHLY_INCOME_BRL,
+    thresholdMinor: 600000n,
+    requestScope: REQUEST_SCOPE,
+    tokenHash: TOKEN_HASH,
+    claimKey: null,
+    providerId: 1,
+    validUntil: 2_000_000_000n,
+    createdAt: NOW,
+    ...overrides,
+  };
+}
+
+function setup(options: { memberships?: Membership[] } = {}) {
+  let inserted: VerificationRecord | undefined;
+  let randomBytesCall = 0;
+  const repository: VerificationRepository = {
+    findMembershipsByUserId: vi.fn(async () => options.memberships ?? [membership]),
+    create: vi.fn(async (input) => {
+      inserted = input;
+      return input;
+    }),
+    listByOrganization: vi.fn(async () => (inserted ? [inserted] : [])),
+    findByOrganization: vi.fn(async () => inserted),
+    revoke: vi.fn(async (): Promise<RevokeRequestResult> => ({
+      kind: 'revoked',
+      request: record({ status: 'revoked' }),
+    })),
+    findPublicByHolderToken: vi.fn(
+      async (): Promise<PublicRequestResult> => ({ kind: 'found', request: record() }),
+    ),
+    bindClaimKeyByHolderToken: vi.fn(async (): Promise<BindClaimKeyResult> => ({
+      kind: 'bound',
+      request: record({ claimKey: Buffer.from(CLAIM_KEY, 'hex') }),
+    })),
+  };
+  const random: RandomSource = {
+    randomUUID: vi.fn(() => REQUEST_ID),
+    randomBytes: vi.fn((length) => {
+      expect(length).toBe(32);
+      randomBytesCall += 1;
+      return randomBytesCall === 1 ? REQUEST_SCOPE : TOKEN_BYTES;
+    }),
+  };
+  const hasher: TokenHasher = { sha256: vi.fn(() => TOKEN_HASH) };
+  const issuer: SandboxAttestationIssuer = {
+    issue: vi.fn(async (input) => ({
+      providerId: input.providerId,
+      incomeMinor: input.incomeMinor,
+      claimKey: input.claimKey,
+      credentialType: input.credentialType,
+      validUntil: input.validUntil,
+      signature: { announcement: { x: 1n, y: 2n }, response: 3n },
+    })),
+  };
+  const service = new VerificationApplicationService(repository, random, hasher, issuer, {
+    now: () => NOW,
+    requestTtlSeconds: 604800,
+    providerId: 1,
+    holderBaseUrl: 'http://127.0.0.1:3113',
+    sandboxIncomeMinor: 850000n,
+  });
+  return { service, repository, hasher, issuer, getInserted: () => inserted };
+}
+
+describe('VerificationApplicationService', () => {
+  it('creates request-scoped metadata and persists only a token hash', async () => {
+    const { service, hasher, getInserted } = setup();
+
+    const response = await service.create(
+      { userId: USER_ID, email: 'operator@gloam.local' },
+      { thresholdMinor: '600000' },
+    );
+
+    const inserted = getInserted();
+    expect(inserted).toMatchObject({
+      id: REQUEST_ID,
+      organizationId: ORG_ID,
+      thresholdMinor: 600000n,
+      providerId: 1,
+      validUntil: 1_784_808_000n,
+      status: 'pending',
+    });
+    expect(inserted?.requestScope).toEqual(REQUEST_SCOPE);
+    expect(inserted?.tokenHash).toEqual(TOKEN_HASH);
+    expect(hasher.sha256).toHaveBeenCalledWith(TOKEN_BYTES);
+    expect(response.holderUrl).toContain(`/prove/${REQUEST_ID}#token=`);
+    expect(inserted).not.toHaveProperty('holderToken');
+    expect(Buffer.from(inserted?.tokenHash ?? []).toString('base64url')).not.toBe(
+      response.holderUrl.split('#token=')[1],
+    );
+  });
+
+  it('requires exactly one database membership', async () => {
+    await expect(
+      setup({ memberships: [] }).service.getMe({ userId: USER_ID, email: null }),
+    ).rejects.toThrow(MembershipRequiredError);
+    await expect(
+      setup({ memberships: [membership, { ...membership, organizationId: REQUEST_ID }] }).service.getMe({
+        userId: USER_ID,
+        email: null,
+      }),
+    ).rejects.toThrow(MembershipConflictError);
+  });
+
+  it('does not leak whether a holder request exists when token matching fails', async () => {
+    const { service, repository } = setup();
+    vi.mocked(repository.findPublicByHolderToken).mockResolvedValue({ kind: 'unauthorized' });
+    await expect(service.getPublic(REQUEST_ID, 'wrong-token')).rejects.toThrow(
+      InvalidHolderTokenError,
+    );
+  });
+
+  it('signs fixed Ana income before atomically binding the claim key', async () => {
+    const { service, repository, issuer } = setup();
+    const order: string[] = [];
+    vi.mocked(issuer.issue).mockImplementation(async (input) => {
+      order.push('signed');
+      return {
+        ...input,
+        signature: { announcement: { x: 1n, y: 2n }, response: 3n },
+      };
+    });
+    vi.mocked(repository.bindClaimKeyByHolderToken).mockImplementation(async () => {
+      order.push('bound');
+      return { kind: 'bound', request: record({ claimKey: Buffer.from(CLAIM_KEY, 'hex') }) };
+    });
+
+    const response = await service.issueSandboxAttestation(REQUEST_ID, HOLDER_TOKEN, {
+      claimKey: CLAIM_KEY,
+    });
+
+    expect(issuer.issue).toHaveBeenCalledWith({
+      incomeMinor: 850000n,
+      claimKey: CLAIM_KEY,
+      credentialType: CredentialType.MONTHLY_INCOME_BRL,
+      validUntil: 2_000_000_000n,
+      providerId: 1,
+    });
+    expect(response.incomeMinor).toBe('850000');
+    expect(order).toEqual(['signed', 'bound']);
+  });
+
+  it('does not bind a claim key when signing fails', async () => {
+    const { service, repository, issuer } = setup();
+    vi.mocked(issuer.issue).mockRejectedValue(new Error('signer unavailable'));
+
+    await expect(
+      service.issueSandboxAttestation(REQUEST_ID, HOLDER_TOKEN, { claimKey: CLAIM_KEY }),
+    ).rejects.toThrow('signer unavailable');
+    expect(repository.bindClaimKeyByHolderToken).not.toHaveBeenCalled();
+  });
+
+  it('rejects an already-bound different key without invoking the signer', async () => {
+    const { service, repository, issuer } = setup();
+    vi.mocked(repository.findPublicByHolderToken).mockResolvedValue({
+      kind: 'found',
+      request: record({ claimKey: new Uint8Array(32).fill(0x99) }),
+    });
+
+    await expect(
+      service.issueSandboxAttestation(REQUEST_ID, HOLDER_TOKEN, { claimKey: CLAIM_KEY }),
+    ).rejects.toThrow(ClaimKeyConflictError);
+    expect(issuer.issue).not.toHaveBeenCalled();
+    expect(repository.bindClaimKeyByHolderToken).not.toHaveBeenCalled();
+  });
+
+  it('discards the signature when a conflicting claim key wins the bind race', async () => {
+    const { service, repository, issuer } = setup();
+    vi.mocked(repository.bindClaimKeyByHolderToken).mockResolvedValue({ kind: 'claim-key-conflict' });
+
+    await expect(
+      service.issueSandboxAttestation(REQUEST_ID, HOLDER_TOKEN, { claimKey: CLAIM_KEY }),
+    ).rejects.toThrow(ClaimKeyConflictError);
+    expect(issuer.issue).toHaveBeenCalledOnce();
+  });
+
+  it('discards the signature when the request is revoked before the bind', async () => {
+    const { service, repository, issuer } = setup();
+    vi.mocked(repository.bindClaimKeyByHolderToken).mockResolvedValue({
+      kind: 'not-pending',
+      status: 'revoked',
+    });
+
+    await expect(
+      service.issueSandboxAttestation(REQUEST_ID, HOLDER_TOKEN, { claimKey: CLAIM_KEY }),
+    ).rejects.toThrow(VerificationRequestNotPendingError);
+    expect(issuer.issue).toHaveBeenCalledOnce();
+  });
+});

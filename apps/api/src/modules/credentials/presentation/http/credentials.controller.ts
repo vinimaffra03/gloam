@@ -4,9 +4,10 @@ import {
   type IssueAttestationRequest,
   type IssuerPublicKeyDTO,
 } from '@gloam/domain';
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Post } from '@nestjs/common';
 import { ZodValidationPipe } from '../../../../shared/pipes/zod-validation.pipe.js';
 import { GetIssuerPublicKeyUseCase } from '../../application/use-cases/get-issuer-public-key.use-case.js';
+import { DevIssuerDisabledError } from '../../application/errors.js';
 import {
   IssueAttestationUseCase,
   type IssueAttestationInput,
@@ -16,7 +17,9 @@ import {
 @Controller()
 export class CredentialsController {
   constructor(
+    @Inject(IssueAttestationUseCase)
     private readonly issueAttestation: IssueAttestationUseCase,
+    @Inject(GetIssuerPublicKeyUseCase)
     private readonly getIssuerPublicKey: GetIssuerPublicKeyUseCase,
   ) {}
 
@@ -38,6 +41,9 @@ export class CredentialsController {
   async attest(
     @Body(new ZodValidationPipe(issueAttestationRequestSchema)) body: IssueAttestationRequest,
   ): Promise<AttestationResponse> {
+    if (process.env.GLOAM_DEV_ISSUER_ENABLED !== 'true') {
+      throw new DevIssuerDisabledError();
+    }
     const input: IssueAttestationInput = {
       incomeMinor: BigInt(body.incomeMinor),
       claimKey: body.claimKey,

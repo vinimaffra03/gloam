@@ -1,10 +1,10 @@
 # @gloam/api
 
-The issuer service (NestJS). It signs credential attestations and exposes the
-issuer public key. It does not generate proofs: the holder creates the ZK proof
-client-side with the wallet and proof server.
+The NestJS modular monolith owns sandbox issuance, Supabase JWT validation,
+organization membership, and the verification-request lifecycle. It does not
+generate holder proofs or trust browser-submitted verification results.
 
-Clean Architecture, right-sized for Sprint 1 (no database):
+Clean Architecture, right-sized for the MVP:
 
 ```text
 src/modules/credentials/
@@ -12,6 +12,9 @@ src/modules/credentials/
   infrastructure/ crypto/SchnorrSignerAdapter compatible with the circuit
   presentation/   HTTP controller and Zod validation at the edge
   credentials.module.ts
+src/modules/auth/          Supabase getClaims adapter and bearer guard
+src/modules/persistence/   Lazy Drizzle/Postgres connection
+src/modules/verification/  Request use cases, ports, adapters and HTTP routes
 src/shared/       Zod pipe and domain-to-HTTP exception filter
 ```
 
@@ -27,6 +30,12 @@ The default port is `3001`.
 | GET | `/health` | `{ "ok": true }` |
 | GET | `/issuer/public-key` | `{ providerId, pk: { x, y } }` |
 | POST | `/attest` | `{ providerId, incomeMinor, claimKey, credentialType, validUntil, signature }` |
+| GET | `/v1/me` | Invited operator and single organization |
+| POST/GET | `/v1/verification-requests` | Create or list organization requests |
+| GET | `/v1/verification-requests/:id` | Organization-scoped request detail |
+| POST | `/v1/verification-requests/:id/revoke` | Revoke a pending request |
+| GET | `/v1/public/verification-requests/:id` | Holder-token-scoped public metadata |
+| POST | `/v1/public/verification-requests/:id/sandbox-attestation` | Bind one claim key and issue Ana's synthetic attestation |
 
 `POST /attest` accepts
 `{ incomeMinor, claimKey, credentialType, validUntil, providerId? }`.
@@ -37,10 +46,11 @@ bigint fields use decimal strings. Bad input maps to `400`; an unknown
 The issuer derives the holder commitment from `claimKey` and signs
 `[incomeMinor, holderCommitment, credentialTypeCode, validUntil]`.
 
-> `/attest` is a Sprint 1 demo endpoint: it is unauthenticated and accepts
+> `/attest` is a demo endpoint, disabled unless
+> `GLOAM_DEV_ISSUER_ENABLED=true`. It accepts
 > caller-supplied synthetic income. The MVP must use the request-token-scoped
-> sandbox issuance endpoint planned for Sprint 2, with the server selecting the
-> synthetic profile. Never present `/attest` as trusted production issuance.
+> product sandbox issuance endpoint, where the server selects Ana's synthetic
+> profile. Never present `/attest` as trusted production issuance.
 
 ## Scripts
 
@@ -51,6 +61,6 @@ pnpm --filter @gloam/api typecheck
 pnpm --filter @gloam/api build && pnpm --filter @gloam/api start
 ```
 
-Key management remains demo-grade in Sprint 1. The issuer secret is cached to
+Key management remains demo-grade. The issuer secret is cached to
 `PROVIDER_KEY_FILE` when configured. Production key management, authentication,
-persistence, and auditing are intentionally deferred.
+hosted infrastructure and production auditing are intentionally deferred.

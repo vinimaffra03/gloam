@@ -104,21 +104,18 @@ flowchart LR
         Landing["/<br/>Product landing"]
         Demo["/demo<br/>Issuer -> Holder -> Verifier story"]
         DevRoutes["/api/dev-holder/*<br/>Local development harness"]
-        Landing --> Demo
-        Demo --> DevRoutes
-    end
-
-    subgraph Planned["PLANNED"]
         Login["/login<br/>Invited verifier magic link"]
         Dashboard["/verifier<br/>Request dashboard"]
         NewRequest["/verifier/new<br/>Create threshold request"]
-        Detail["/verifier/:id<br/>Status and audit events"]
-        Prove["/prove/:requestId#token=...<br/>Public holder flow"]
+        Detail["/verifier/:id<br/>Status and revocation"]
+        Landing --> Demo
+        Demo --> DevRoutes
+        Login --> Dashboard --> NewRequest --> Detail
+    end
 
-        Login --> Dashboard
-        Dashboard --> NewRequest
-        NewRequest --> Detail
-        Detail --> Prove
+    subgraph Planned["PLANNED"]
+        Prove["/prove/:requestId#token=...<br/>Public holder flow"]
+        Detail -. "enabled in Sprint 3" .-> Prove
     end
 
     Demo -. "demonstrates the buyer story" .-> Dashboard
@@ -312,7 +309,7 @@ flowchart LR
 | Source documents | Optional issuer-side evidence | Never required by Gloam | Never | Never | `NOT COLLECTED` |
 | Holder secret | Never | Ephemeral only | Never | Never | Never |
 | Issuer signature | Creates it | Ephemeral only | Never | Verified, not published as claim data | Never |
-| Raw holder token | Never | URL fragment and auth header | Never | Never | Never |
+| Raw holder token | Never | URL fragment and auth header | Never | Never | One-time authenticated creation response only |
 | Token hash | Never | Never | Yes | Never | Never |
 | Threshold | Signs request context indirectly | Sees request | Yes | Yes | Yes |
 | Credential type | Signs it | Sees request | Yes | Yes | Yes |
@@ -381,7 +378,6 @@ stateDiagram-v2
     pending --> expired: server now >= validUntil
     pending --> revoked: verifier revokes request
     verified --> verified: idempotent complete/read
-    verified --> revoked: administrative revocation policy
     expired --> expired
     revoked --> revoked
 
@@ -452,8 +448,8 @@ application ports; application and domain never depend on infrastructure.
 flowchart LR
     DomainPkg["packages/domain<br/>CURRENT<br/>pure TypeScript"]
     ContractPkg["packages/contract<br/>CURRENT<br/>Compact + generated client"]
-    ApiApp["apps/api<br/>CURRENT issuer<br/>PLANNED product modules"]
-    WebApp["apps/web<br/>CURRENT landing/demo<br/>PLANNED portal/prove"]
+    ApiApp["apps/api<br/>CURRENT issuer + request lifecycle"]
+    WebApp["apps/web<br/>CURRENT landing/demo/portal<br/>PLANNED prove"]
     Scripts["scripts<br/>CURRENT localnet/preprod harness"]
 
     ContractPkg --> DomainPkg
@@ -487,13 +483,13 @@ flowchart LR
 | Domain | TypeScript 5.9 + Zod strict schemas | `packages/domain` | **CURRENT** |
 | ZK contract | Compact / Midnight | `packages/contract` | **CURRENT** |
 | Wallet path | Lace injected provider through `window.midnight` | Product holder flow | **PLANNED** |
-| Auth | Supabase Auth, email magic link, public signup disabled | API/web | **PLANNED** |
-| Persistence | Supabase Postgres, server-only schema access | API infrastructure | **PLANNED** |
+| Auth | Supabase Auth, email magic link, public signup disabled | API/web | **CURRENT**, local pilot |
+| Persistence | Supabase Postgres, server-only private schema access | API infrastructure | **CURRENT**, local pilot |
 | Chain read | `GloamReadClient` behind API port | API infrastructure | Partly **CURRENT**, product adapter **PLANNED** |
 | Unit/integration tests | Vitest | Every owner | **CURRENT** |
 | Static boundaries | ESLint restrictions | Root | **CURRENT** |
-| Browser QA | In-browser Playwright flow checks | Web | **CURRENT** for `/demo` |
-| Local chain | Midnight localnet in Docker | Harness | **CURRENT**, green 2026-07-15 |
+| Browser QA | Playwright magic-link and verifier journey | Web | **CURRENT** for Sprint 2 |
+| Local chain | Midnight localnet in Docker | Harness | **CURRENT**, green 2026-07-16 |
 | Public network | Midnight preprod + Lace | Release gate | **BLOCKED** |
 
 ## 10. API Ownership Map
@@ -505,7 +501,7 @@ flowchart LR
         IssuerKey["GET /issuer/public-key"]
     end
 
-    subgraph ProductAPI["PLANNED MVP product API"]
+    subgraph ProductAPI["CURRENT Sprint 2 product API"]
         Me["GET /v1/me"]
         CreateReq["POST /v1/verification-requests"]
         ListReq["GET /v1/verification-requests"]
@@ -513,8 +509,9 @@ flowchart LR
         RevokeReq["POST /v1/verification-requests/:id/revoke"]
         PublicReq["GET /v1/public/verification-requests/:id"]
         SandboxAtt["POST .../:id/sandbox-attestation"]
-        CompleteReq["POST .../:id/complete"]
     end
+
+    CompleteReq["PLANNED Sprint 3<br/>POST .../:id/complete"]
 
     Authenticated["Authenticated verifier"] --> Me
     Authenticated --> CreateReq
@@ -526,12 +523,14 @@ flowchart LR
     HolderToken --> CompleteReq
 ```
 
-The raw holder token is transported from the URL fragment into a request header.
-It never appears in server URLs, database rows, or logs.
+The raw holder token is returned once in the authenticated creation response as
+the fragment of `holderUrl`, then transported from that fragment into a holder
+authorization header. It never appears in server URLs, database rows, logs, or
+subsequent list/detail/result responses.
 
-## 11. Planned Persistence Model
+## 11. Persistence Model
 
-The following schema is **PLANNED** for Sprint 2. It is intentionally narrow and
+The following schema is **CURRENT** in Sprint 2. It is intentionally narrow and
 stores no raw income, source documents, attestation, signature, holder secret,
 or raw holder token.
 
@@ -673,7 +672,7 @@ flowchart TB
 ```mermaid
 flowchart LR
     S1["Sprint 1<br/>Contract + domain<br/>CURRENT / COMPLETE"]
-    S2["Sprint 2<br/>API + Postgres + verifier portal<br/>PLANNED"]
+    S2["Sprint 2<br/>API + Postgres + verifier portal<br/>CURRENT / COMPLETE"]
     S3["Sprint 3<br/>Holder link + wallet + full localnet<br/>PLANNED"]
     S4["Sprint 4<br/>Preprod publication gate<br/>BLOCKED by external validation"]
     Post["Post-MVP<br/>Embedded wallet spike,<br/>real issuer, billing, enterprise hardening"]
@@ -687,9 +686,9 @@ flowchart LR
 |---|---|---|
 | Contract V1.1 and domain | **CURRENT**, complete | Compiled tests + localnet exact read |
 | Issuer signing service | **CURRENT**, demo boundary | Four-field signing parity tests |
-| Landing and `/demo` | **CURRENT**, green | 53 web tests + rendered QA |
-| Organization/auth/request persistence | **PLANNED**, Sprint 2 | Local Supabase migrations + isolation tests |
-| Verifier portal | **PLANNED**, Sprint 2 | Invited operator creates/revokes/reads requests |
+| Landing, `/demo`, and verifier portal | **CURRENT**, green | 75 web tests + rendered QA |
+| Organization/auth/request persistence | **CURRENT**, Sprint 2 | Local Supabase migrations + isolation tests |
+| Verifier portal | **CURRENT**, Sprint 2 | Invited operator creates/revokes/reads requests |
 | Holder link and product proof client | **PLANNED**, Sprint 3 | Fragment token + wallet flow E2E |
 | API-owned chain verification | **PLANNED**, Sprint 3 | Browser tampering cannot mark verified |
 | Preprod / Lace live | **BLOCKED**, Sprint 4 gate | Public deploy + wallet proof + API read |
@@ -701,7 +700,7 @@ flowchart LR
 flowchart TD
     Product["One invited proptech operator<br/>creates three synthetic requests"]
     Holder["Holder opens each link<br/>without an account"]
-    Privacy["No raw income, documents, signature,<br/>secret, or raw token in DB/logs/response"]
+    Privacy["No raw income, documents, signature, or secret;<br/>raw token only in one-time creation response"]
     Proof["Mock and localnet full flow pass"]
     Server["API independently reads and accepts<br/>exact Midnight public claim"]
     Security["Expiry, revocation, replay, token,<br/>and organization isolation pass"]

@@ -29,4 +29,11 @@ pnpm --filter @gloam/web test
 pnpm --filter @gloam/web typecheck
 ```
 
-Do not add Sprint 2/3 product `/verifier` or `/prove` routes to this demo seam.
+Product routes are separate from that demo seam:
+
+- `/login` uses Supabase magic links for invited operators;
+- `/verifier`, `/verifier/new`, and `/verifier/:id` use a server-only Nest API
+  client for list/create/detail/revoke; and
+- `/prove` and product wallet/proof submission remain Sprint 3 work.
+
+Run the local product browser gate with `pnpm supabase:e2e`.

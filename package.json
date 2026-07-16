@@ -19,14 +19,25 @@
     "localnet:reset": "node scripts/localnet-sdk.mjs reset",
     "localnet:deploy": "node scripts/localnet-sdk.mjs deploy",
     "localnet:e2e": "node scripts/localnet-e2e.mjs",
+    "supabase:start": "supabase start",
+    "supabase:stop": "supabase stop",
+    "supabase:status": "supabase status",
+    "supabase:env": "node scripts/configure-supabase-local.mjs",
+    "supabase:reset": "supabase db reset --local",
+    "supabase:seed-pilot": "node scripts/seed-pilot.mjs",
+    "supabase:test": "node scripts/supabase-test.mjs",
+    "supabase:e2e": "node scripts/supabase-e2e.mjs",
+    "test:e2e": "playwright test",
     "testnet:address": "node packages/contract/scripts/testnet-sdk.mjs address",
     "testnet:balance": "node packages/contract/scripts/testnet-sdk.mjs balance",
     "testnet:deploy": "node packages/contract/scripts/testnet-sdk.mjs deploy"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "1.61.1",
     "eslint": "^10.6.0",
     "eslint-plugin-boundaries": "^6.0.2",
+    "supabase": "2.109.1",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.62.1"
   }
