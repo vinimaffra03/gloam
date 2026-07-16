@@ -6,7 +6,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": "22.x"
   },
   "packageManager": "pnpm@9.12.3",
   "scripts": {
@@ -19,6 +19,7 @@
     "localnet:reset": "node scripts/localnet-sdk.mjs reset",
     "localnet:deploy": "node scripts/localnet-sdk.mjs deploy",
     "localnet:e2e": "node scripts/localnet-e2e.mjs",
+    "mvp:localnet:e2e": "node scripts/mvp-localnet-e2e.mjs",
     "supabase:start": "supabase start",
     "supabase:stop": "supabase stop",
     "supabase:status": "supabase status",

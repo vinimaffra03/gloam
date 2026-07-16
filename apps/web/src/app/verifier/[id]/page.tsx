@@ -25,6 +25,7 @@ export default async function VerificationRequestDetail({
     if (error instanceof VerificationApiError && error.status === 404) notFound();
     throw error;
   }
+  const verifiedAt = request.verifiedAt;
 
   return (
     <>
@@ -57,6 +58,7 @@ export default async function VerificationRequestDetail({
             <div><dt>Required threshold</dt><dd>{formatBrlFromMinor(request.thresholdMinor)}</dd></div>
             <div><dt>Provider ID</dt><dd><code>{request.providerId}</code></dd></div>
             <div><dt>Valid until</dt><dd>{formatProtocolDate(request.validUntil)}</dd></div>
+            <div><dt>Verified at</dt><dd>{verifiedAt ? formatCreatedAt(verifiedAt) : 'Not verified yet'}</dd></div>
             <div><dt>Created</dt><dd>{formatCreatedAt(request.createdAt)}</dd></div>
           </dl>
         </section>

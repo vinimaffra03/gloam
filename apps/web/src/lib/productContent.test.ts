@@ -24,6 +24,8 @@ describe('product docs guardrails', () => {
     expect(memory).toContain('There is no holder-global claim and no highest-threshold accumulator.');
     expect(memory).toContain('Contract V1.1 localnet');
     expect(memory).toContain('pnpm localnet:e2e');
+    expect(memory).toContain('pnpm mvp:localnet:e2e');
+    expect(memory).toContain('API independently read and');
     expect(memory).toContain('exact public metadata');
     expect(memory).toContain('exist for `/demo` only');
   });
@@ -103,6 +105,9 @@ describe('product docs guardrails', () => {
     expect(env).toContain('GLOAM_LOCALNET_AIRDROP_NIGHT=100000');
     expect(env).toContain('GLOAM_LOCALNET_MIN_DUST=10');
     expect(env).toContain('GLOAM_LACE_SMOKE_TIMEOUT_MS=60000');
+    expect(env).toContain('NEXT_PUBLIC_GLOAM_PRODUCT_PROOF_MODE=localnet');
+    expect(env).toContain('GLOAM_LOCALNET_HOLDER_ENABLED=false');
+    expect(env).toContain('NEXT_PUBLIC_GLOAM_API_URL=');
   });
 
   it('exposes preprod address without deploy and keeps API build in verify', () => {
@@ -133,10 +138,34 @@ describe('product docs guardrails', () => {
   it('keeps architecture boundary rules explicit in ESLint', () => {
     const eslintConfig = readFileSync(join(root, 'eslint.config.js'), 'utf8');
     expect(eslintConfig).toContain('API application/presentation layers must use ports');
-    expect(eslintConfig).toContain('Web screens must stay behind CredentialBackend');
+    expect(eslintConfig).toContain('Product holder screens must use lib/holder ports and adapters');
     expect(eslintConfig).toContain('apps/web/src/app/**/page.tsx');
     expect(eslintConfig).toContain('@midnight-ntwrk/*');
     expect(eslintConfig).toContain('@/server/*');
+  });
+
+  it('locks the approved Sprint 3 stack and harness without parallel backends', () => {
+    const rootPackage = readFileSync(join(root, 'package.json'), 'utf8');
+    const webPackage = readFileSync(join(root, 'apps', 'web', 'package.json'), 'utf8');
+    const apiPackage = readFileSync(join(root, 'apps', 'api', 'package.json'), 'utf8');
+    const architecture = readFileSync(join(root, 'ARCHITECTURE.md'), 'utf8');
+    const privacy = readFileSync(join(root, 'PRIVACY.md'), 'utf8');
+    const manifests = `${rootPackage}\n${webPackage}\n${apiPackage}`;
+
+    expect(rootPackage).toContain('"node": "22.x"');
+    expect(rootPackage).toContain('"mvp:localnet:e2e"');
+    expect(webPackage).toContain('"next": "15.5.20"');
+    expect(webPackage).toContain('"react": "19.2.7"');
+    expect(webPackage).toContain('"react-dom": "19.2.7"');
+    expect(apiPackage).toContain('"drizzle-orm": "0.45.2"');
+    expect(apiPackage).toContain('"@supabase/supabase-js": "2.110.7"');
+    expect(manifests).not.toMatch(/\bprisma\b/i);
+    expect(manifests).not.toMatch(/\bneon\b/i);
+    expect(manifests).not.toMatch(/\bhusky\b/i);
+    expect(architecture).toContain('`PublicClaimReader`');
+    expect(architecture).toContain('`pnpm mvp:localnet:e2e`');
+    expect(privacy).toMatch(/does\s+not claim attestation-level revocation/);
+    expect(privacy).toContain('Lace live remain blocked/unverified');
   });
 
   it('keeps dev-holder API route failures friendly and capped', () => {

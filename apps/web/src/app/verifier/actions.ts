@@ -27,18 +27,21 @@ export async function createRequestAction(
   _state: PortalActionState,
   formData: FormData,
 ): Promise<PortalActionState> {
-  let requestId: string;
   try {
     const thresholdMinor = parseWholeBrlToMinor(String(formData.get('threshold') ?? ''));
     const input = createVerificationRequestRequestSchema.parse({ thresholdMinor });
     const api = await createAuthenticatedVerificationApiClient();
     const response = await api.createRequest(input.thresholdMinor);
-    requestId = response.request.id;
+    revalidatePath('/verifier');
+    return {
+      status: 'created',
+      message: 'Request created. Copy the holder link before leaving this page.',
+      requestId: response.request.id,
+      holderUrl: response.holderUrl,
+    };
   } catch (error) {
     return actionError(error);
   }
-
-  redirect(`/verifier/${requestId}`);
 }
 
 export async function revokeRequestAction(

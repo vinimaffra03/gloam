@@ -41,18 +41,18 @@ wall clock or the product's revocation/request database. `validUntil` is an
 exclusive Unix-seconds boundary, but the circuit can only require it to be
 positive.
 
-The verification API policy is split across Sprint 2 and Sprint 3. Sprint 2
-owns request metadata, expiry, revocation, token authorization, and membership
-isolation. Sandbox issuance signs the fixed Ana attestation before an atomic
-compare-and-set binds `claimKey`; signer failure or a concurrent revoke leaves
-the request unbound. Sprint 3 adds API-owned chain reads and must:
+The verification API owns request metadata, expiry, revocation, token
+authorization, membership isolation, and final acceptance. Sandbox issuance
+signs the fixed Ana attestation before an atomic compare-and-set binds
+`claimKey`; signer failure or a concurrent revoke leaves the request unbound.
+The Sprint 3 `PublicClaimReader` port and Midnight infrastructure adapter:
 
 - load the expected request by claim key;
 - require exact equality for `claimKey`, `thresholdMinor`, `credentialType`,
   `validUntil`, and `providerId`;
 - reject at `now >= validUntil` using server wall-clock time;
-- reject current provider or attestation revocation; and
-- consume/close the intended request according to product policy.
+- require the provider to remain registered; and
+- atomically persist the public result, event, and terminal `verified` state.
 
 A higher threshold is not a substitute for exact request metadata.
 
@@ -65,16 +65,18 @@ A higher threshold is not a substitute for exact request metadata.
 - `apps/api`: NestJS modular monolith with auth, private persistence,
   verification lifecycle, and the sandbox issuer. It never generates holder
   proofs.
-- `apps/web`: `/demo` remains isolated; `/login` and `/verifier` are product
-  surfaces that communicate with Nest through a server-only client.
+- `apps/web`: `/demo` remains isolated; `/login` and `/verifier` use a
+  server-only API client, while anonymous `/prove` uses holder-scoped product
+  ports and memory-only proof state.
 
 The current web `CredentialBackend`, its mock/localnet/Lace implementations,
 Lace `localStorage`, and the local `dev-holder` routes are `/demo`-only tools.
 They are never product architecture.
 
-Product `/verifier`, Supabase persistence, magic-link authentication, durable
-request state, expiry, and revocation are implemented. `/prove`, wallet custody,
-proof submission, and API-owned chain confirmation remain outside Sprint 2.
+Product `/verifier`, `/prove`, Supabase persistence, magic-link authentication,
+durable request state, expiry, revocation, proof submission, and API-owned chain
+confirmation are implemented for localnet. Injected-wallet discovery and proof
+adapters are implemented but remain unverified on public preprod.
 
 ## TDD And Generated Code
 
@@ -102,6 +104,9 @@ there.
   `pnpm supabase:test`.
 - Sprint 2 browser flow: exercised through Mailpit magic links by
   `pnpm supabase:e2e` on desktop and mobile.
+- Sprint 3 full product localnet: green on 2026-07-16 through
+  `pnpm mvp:localnet:e2e`, including three requests, one anonymous real proof,
+  API-owned exact claim read, atomic verification, and desktop/mobile QA.
 - Preprod: blocked/unverified.
 - Lace live flow: blocked/unverified.
 

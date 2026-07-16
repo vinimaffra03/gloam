@@ -8,6 +8,14 @@ const webUrl = process.env.GLOAM_E2E_WEB_URL ?? 'http://127.0.0.1:3113';
 const apiUrl = process.env.GLOAM_E2E_API_URL ?? 'http://127.0.0.1:3001';
 const supabaseUrl = process.env.GLOAM_E2E_SUPABASE_URL ?? 'http://127.0.0.1:54321';
 const operatorStorageState = join(root, 'e2e', '.auth', 'operator.json');
+const managedServers = process.env.GLOAM_E2E_MANAGED_SERVERS === '1';
+const mvpLocalnet = process.env.GLOAM_E2E_MVP_LOCALNET === '1';
+const sensitiveRun = process.env.GLOAM_E2E_SENSITIVE === '1';
+const privateLinkArtifactsOff = {
+  trace: 'off' as const,
+  screenshot: 'off' as const,
+  video: 'off' as const,
+};
 
 function readLocalSupabaseEnv(): Record<string, string> {
   if (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) return {};
@@ -55,6 +63,48 @@ const serverEnv = {
   NEXT_PUBLIC_SUPABASE_URL: supabaseUrl,
 };
 
+const projects = [
+  {
+    name: 'bootstrap',
+    testMatch: /auth-bootstrap\.spec\.ts/,
+    use: { ...devices['Desktop Chrome'] },
+  },
+  {
+    name: 'desktop-chromium',
+    testMatch: /verifier-flow\.spec\.ts/,
+    dependencies: ['bootstrap'],
+    use: {
+      ...devices['Desktop Chrome'],
+      storageState: operatorStorageState,
+      ...privateLinkArtifactsOff,
+    },
+  },
+  {
+    name: 'mobile-chromium',
+    testMatch: /verifier-flow\.spec\.ts/,
+    dependencies: ['desktop-chromium'],
+    use: {
+      ...devices['Pixel 7'],
+      storageState: operatorStorageState,
+      ...privateLinkArtifactsOff,
+    },
+  },
+  ...(mvpLocalnet
+    ? [
+        {
+          name: 'mvp-localnet',
+          testMatch: /mvp-localnet-flow\.spec\.ts/,
+          use: {
+            ...devices['Desktop Chrome'],
+            trace: 'off' as const,
+            screenshot: 'off' as const,
+            video: 'off' as const,
+          },
+        },
+      ]
+    : []),
+];
+
 export default defineConfig({
   testDir: './e2e',
   outputDir: './e2e/.artifacts/test-results',
@@ -63,10 +113,12 @@ export default defineConfig({
   retries: 0,
   timeout: 60_000,
   expect: { timeout: 10_000 },
-  reporter: [
-    ['line'],
-    ['html', { outputFolder: './e2e/.artifacts/report', open: 'never' }],
-  ],
+  reporter: sensitiveRun
+    ? [['line']]
+    : [
+        ['line'],
+        ['html', { outputFolder: './e2e/.artifacts/report', open: 'never' }],
+      ],
   use: {
     baseURL: webUrl,
     locale: 'en-US',
@@ -76,45 +128,29 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
   },
-  projects: [
-    {
-      name: 'bootstrap',
-      testMatch: /auth-bootstrap\.spec\.ts/,
-      use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      name: 'desktop-chromium',
-      testMatch: /verifier-flow\.spec\.ts/,
-      dependencies: ['bootstrap'],
-      use: { ...devices['Desktop Chrome'], storageState: operatorStorageState },
-    },
-    {
-      name: 'mobile-chromium',
-      testMatch: /verifier-flow\.spec\.ts/,
-      dependencies: ['desktop-chromium'],
-      use: { ...devices['Pixel 7'], storageState: operatorStorageState },
-    },
-  ],
-  webServer: [
-    {
-      command:
-        process.env.GLOAM_E2E_API_COMMAND ??
-        'corepack pnpm@9.12.3 --filter @gloam/api dev',
-      cwd: root,
-      env: serverEnv,
-      url: `${apiUrl}/health`,
-      reuseExistingServer: true,
-      timeout: 120_000,
-    },
-    {
-      command:
-        process.env.GLOAM_E2E_WEB_COMMAND ??
-        'corepack pnpm@9.12.3 --filter @gloam/web dev --hostname 127.0.0.1 --port 3113',
-      cwd: root,
-      env: serverEnv,
-      url: `${webUrl}/login`,
-      reuseExistingServer: true,
-      timeout: 120_000,
-    },
-  ],
+  projects,
+  webServer: managedServers
+    ? undefined
+    : [
+        {
+          command:
+            process.env.GLOAM_E2E_API_COMMAND ??
+            'corepack pnpm@9.12.3 --filter @gloam/api dev',
+          cwd: root,
+          env: serverEnv,
+          url: `${apiUrl}/health`,
+          reuseExistingServer: true,
+          timeout: 120_000,
+        },
+        {
+          command:
+            process.env.GLOAM_E2E_WEB_COMMAND ??
+            'corepack pnpm@9.12.3 --filter @gloam/web dev --hostname 127.0.0.1 --port 3113',
+          cwd: root,
+          env: serverEnv,
+          url: `${webUrl}/login`,
+          reuseExistingServer: true,
+          timeout: 120_000,
+        },
+      ],
 });

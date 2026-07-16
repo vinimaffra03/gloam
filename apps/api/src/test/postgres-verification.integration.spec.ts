@@ -4,6 +4,7 @@ import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PgDatabaseService } from '../modules/persistence/infrastructure/drizzle/pg-database.service.js';
 import type { VerificationRecord } from '../modules/verification/application/ports/verification-repository.port.js';
+import type { PublicClaimSnapshot } from '../modules/verification/application/ports/public-claim-reader.port.js';
 import { PgVerificationRepository } from '../modules/verification/infrastructure/persistence/pg-verification.repository.js';
 
 const databaseUrl = process.env.GLOAM_DATABASE_URL;
@@ -154,6 +155,137 @@ describeDatabase('PgVerificationRepository integration', () => {
     ).resolves.toEqual({ kind: 'unauthorized' });
   });
 
+  it('finalizes an exact claim atomically and keeps retries idempotent', async () => {
+    const claimKey = new Uint8Array(32).fill(0x81);
+    const created = await repository.create(makeRecord());
+    await repository.bindClaimKeyByHolderToken(
+      created.id,
+      created.tokenHash,
+      claimKey,
+      1_800_000_000n,
+    );
+    const verifiedAt = new Date('2026-07-16T12:05:00.000Z');
+
+    await expect(
+      repository.completeByHolderToken(
+        created.id,
+        created.tokenHash,
+        publicClaim(created, claimKey),
+        verifiedAt,
+        1_800_000_000n,
+      ),
+    ).resolves.toMatchObject({
+      kind: 'verified',
+      request: { status: 'verified', verifiedAt },
+    });
+    await expect(
+      repository.completeByHolderToken(
+        created.id,
+        created.tokenHash,
+        publicClaim(created, claimKey),
+        new Date('2026-07-16T12:06:00.000Z'),
+        1_800_000_000n,
+      ),
+    ).resolves.toMatchObject({
+      kind: 'already-verified',
+      request: { verifiedAt },
+    });
+
+    const persisted = await pool.query<{
+      results: string;
+      verified_events: string;
+      income_columns: string;
+    }>(
+      `select
+        (select count(*) from gloam_private.verification_results where request_id = $1)::text as results,
+        (select count(*) from gloam_private.verification_events
+          where request_id = $1 and event_type = 'verified')::text as verified_events,
+        (select count(*) from information_schema.columns
+          where table_schema = 'gloam_private'
+            and table_name = 'verification_results'
+            and column_name in ('income_minor', 'attestation', 'signature', 'holder_secret', 'holder_token'))::text
+          as income_columns`,
+      [created.id],
+    );
+    expect(persisted.rows[0]).toEqual({
+      results: '1',
+      verified_events: '1',
+      income_columns: '0',
+    });
+  });
+
+  it('rejects stale metadata and wrong holder tokens without persisting a result', async () => {
+    const claimKey = new Uint8Array(32).fill(0x82);
+    const created = await repository.create(makeRecord());
+    await repository.bindClaimKeyByHolderToken(
+      created.id,
+      created.tokenHash,
+      claimKey,
+      1_800_000_000n,
+    );
+    const mismatch = { ...publicClaim(created, claimKey), thresholdMinor: 599999n };
+
+    await expect(
+      repository.completeByHolderToken(
+        created.id,
+        created.tokenHash,
+        mismatch,
+        new Date(),
+        1_800_000_000n,
+      ),
+    ).resolves.toEqual({ kind: 'claim-not-accepted' });
+    await expect(
+      repository.completeByHolderToken(
+        created.id,
+        new Uint8Array(32).fill(0xff),
+        publicClaim(created, claimKey),
+        new Date(),
+        1_800_000_000n,
+      ),
+    ).resolves.toEqual({ kind: 'unauthorized' });
+
+    const result = await pool.query(
+      `select 1 from gloam_private.verification_results where request_id = $1`,
+      [created.id],
+    );
+    expect(result.rowCount).toBe(0);
+  });
+
+  it('allows only one terminal winner between revoke and completion', async () => {
+    const claimKey = new Uint8Array(32).fill(0x83);
+    const created = await repository.create(makeRecord());
+    await repository.bindClaimKeyByHolderToken(
+      created.id,
+      created.tokenHash,
+      claimKey,
+      1_800_000_000n,
+    );
+
+    const [revoked, completed] = await Promise.all([
+      repository.revoke(organizationA, created.id, userA, 1_800_000_000n),
+      repository.completeByHolderToken(
+        created.id,
+        created.tokenHash,
+        publicClaim(created, claimKey),
+        new Date('2026-07-16T12:05:00.000Z'),
+        1_800_000_000n,
+      ),
+    ]);
+    const winners = [revoked.kind === 'revoked', completed.kind === 'verified'].filter(Boolean);
+    expect(winners).toHaveLength(1);
+
+    const terminal = await pool.query<{ status: string; terminal_events: string }>(
+      `select request.status,
+        (select count(*) from gloam_private.verification_events event
+          where event.request_id = request.id
+            and event.event_type in ('revoked', 'verified'))::text as terminal_events
+       from gloam_private.verification_requests request where request.id = $1`,
+      [created.id],
+    );
+    expect(['revoked', 'verified']).toContain(terminal.rows[0]?.status);
+    expect(terminal.rows[0]?.terminal_events).toBe('1');
+  });
+
   function makeRecord(overrides: Partial<VerificationRecord> = {}): VerificationRecord {
     sequence += 1;
     return {
@@ -169,7 +301,18 @@ describeDatabase('PgVerificationRepository integration', () => {
       providerId: 1,
       validUntil: 1_900_000_000n,
       createdAt: new Date('2026-07-16T12:00:00.000Z'),
+      verifiedAt: null,
       ...overrides,
+    };
+  }
+
+  function publicClaim(record: VerificationRecord, claimKey: Uint8Array): PublicClaimSnapshot {
+    return {
+      claimKey,
+      thresholdMinor: record.thresholdMinor,
+      credentialType: 1,
+      validUntil: record.validUntil,
+      providerId: record.providerId,
     };
   }
 });

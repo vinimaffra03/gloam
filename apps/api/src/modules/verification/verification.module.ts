@@ -4,6 +4,10 @@ import { CredentialsModule } from '../credentials/credentials.module.js';
 import { PersistenceModule } from '../persistence/persistence.module.js';
 import { VerificationApplicationService } from './application/verification-application.service.js';
 import {
+  PUBLIC_CLAIM_READER,
+  type PublicClaimReader,
+} from './application/ports/public-claim-reader.port.js';
+import {
   RANDOM_SOURCE,
   type RandomSource,
 } from './application/ports/random-source.port.js';
@@ -18,6 +22,7 @@ import {
 } from './application/ports/verification-repository.port.js';
 import { NodeCryptoAdapter } from './infrastructure/crypto/node-crypto.adapter.js';
 import { ExistingSignerSandboxIssuerAdapter } from './infrastructure/issuer/existing-signer-sandbox-issuer.adapter.js';
+import { MidnightPublicClaimReaderAdapter } from './infrastructure/midnight/midnight-public-claim-reader.adapter.js';
 import { PgVerificationRepository } from './infrastructure/persistence/pg-verification.repository.js';
 import { PublicVerificationController } from './presentation/http/public-verification.controller.js';
 import { VerificationController } from './presentation/http/verification.controller.js';
@@ -32,6 +37,8 @@ import { VerificationController } from './presentation/http/verification.control
     { provide: TOKEN_HASHER, useFactory: (): TokenHasher => new NodeCryptoAdapter() },
     ExistingSignerSandboxIssuerAdapter,
     { provide: SANDBOX_ATTESTATION_ISSUER, useExisting: ExistingSignerSandboxIssuerAdapter },
+    MidnightPublicClaimReaderAdapter,
+    { provide: PUBLIC_CLAIM_READER, useExisting: MidnightPublicClaimReaderAdapter },
     {
       provide: VerificationApplicationService,
       useFactory: (
@@ -39,8 +46,9 @@ import { VerificationController } from './presentation/http/verification.control
         random: RandomSource,
         tokenHasher: TokenHasher,
         issuer: SandboxAttestationIssuer,
+        publicClaimReader: PublicClaimReader,
       ): VerificationApplicationService =>
-        new VerificationApplicationService(repository, random, tokenHasher, issuer, {
+        new VerificationApplicationService(repository, random, tokenHasher, issuer, publicClaimReader, {
           now: () => new Date(),
           requestTtlSeconds: Number(process.env.GLOAM_REQUEST_TTL_SECONDS ?? 604800),
           providerId: 1,
@@ -55,6 +63,7 @@ import { VerificationController } from './presentation/http/verification.control
         RANDOM_SOURCE,
         TOKEN_HASHER,
         SANDBOX_ATTESTATION_ISSUER,
+        PUBLIC_CLAIM_READER,
       ],
     },
   ],

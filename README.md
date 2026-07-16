@@ -56,11 +56,11 @@ exact equality with the expected `claimKey`, `thresholdMinor`,
 | Surface | Current truth |
 |---|---|
 | Contract V1.1 generated contract and simulator | Compiled simulator tests are green |
-| API | NestJS issuer plus authenticated verification-request lifecycle backed by private Postgres |
-| Contract V1.1 localnet | Green on 2026-07-16 after clean reset, deploy, real proof, and exact typed claim read |
+| API | NestJS issuer plus authenticated request lifecycle and API-owned Midnight claim reads backed by private Postgres |
+| Contract V1.1 localnet | Green on 2026-07-16 after clean reset, deploy, product proof, exact API read, and atomic `Verified` transition |
 | Preprod and Lace live flow | Blocked and unverified |
 | Product `/login` and `/verifier` | Implemented for an invited local pilot operator |
-| Product `/prove` and chain confirmation | Sprint 3; not implemented |
+| Product `/prove` and chain confirmation | Implemented and browser-tested in localnet; injected-wallet adapter implemented but not claimed live |
 | Supabase auth and persistence | Local-only, reproducible, and browser/integration tested; hosted setup is not claimed |
 
 The existing web `CredentialBackend`, mock/localnet/Lace implementations, Lace
@@ -75,7 +75,7 @@ packages/
   domain/     Framework-free value objects and strict wire schemas
 apps/
   api/        Modular issuer and verification-request service
-  web/        Landing, /demo, login, and verifier portal
+  web/        Landing, /demo, verifier portal, and anonymous holder flow
 scripts/      Supabase, localnet, and preprod development harnesses
 supabase/     Local config and private-schema migrations
 ```
@@ -95,6 +95,7 @@ pnpm --filter @gloam/contract test
 pnpm verify
 pnpm supabase:test
 pnpm supabase:e2e
+pnpm mvp:localnet:e2e
 ```
 
 After a Compact change, compile before accepting simulator results:

@@ -104,6 +104,7 @@ const verificationRequestFields = {
 export const verificationRequestSchema = z
   .object({
     ...verificationRequestFields,
+    verifiedAt: z.string().datetime({ offset: true }).nullable(),
     createdAt: z.string().datetime({ offset: true }),
   })
   .strict();
@@ -131,6 +132,23 @@ export type PublicVerificationRequestDTO = z.infer<typeof publicVerificationRequ
 
 export const sandboxAttestationRequestSchema = z.object({ claimKey: hex32String }).strict();
 export type SandboxAttestationRequest = z.infer<typeof sandboxAttestationRequestSchema>;
+
+export const completeVerificationResponseSchema = z.discriminatedUnion('outcome', [
+  z.object({ outcome: z.literal('pending'), retryAfterMs: z.literal(2000) }).strict(),
+  z
+    .object({
+      outcome: z.literal('verified'),
+      verifiedAt: z.string().datetime({ offset: true }),
+    })
+    .strict(),
+]);
+export type CompleteVerificationResponse = z.infer<typeof completeVerificationResponseSchema>;
+
+export const completeVerificationRequestSchema = z.preprocess(
+  (input) => input === undefined ? {} : input,
+  z.object({}).strict(),
+);
+export type CompleteVerificationRequest = z.infer<typeof completeVerificationRequestSchema>;
 
 export const meResponseSchema = z
   .object({

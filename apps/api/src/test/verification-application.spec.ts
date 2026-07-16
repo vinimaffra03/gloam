@@ -1,20 +1,24 @@
 import { CredentialType } from '@gloam/domain';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  ChainReadUnavailableError,
+  ClaimKeyConflictError,
+  ClaimNotAcceptedError,
+  InvalidHolderTokenError,
   MembershipConflictError,
   MembershipRequiredError,
-  ClaimKeyConflictError,
-  InvalidHolderTokenError,
   VerificationRequestNotPendingError,
 } from '../modules/verification/application/errors.js';
 import type {
   BindClaimKeyResult,
+  CompleteRequestResult,
   Membership,
   PublicRequestResult,
   RevokeRequestResult,
   VerificationRecord,
   VerificationRepository,
 } from '../modules/verification/application/ports/verification-repository.port.js';
+import type { PublicClaimReader } from '../modules/verification/application/ports/public-claim-reader.port.js';
 import type { RandomSource } from '../modules/verification/application/ports/random-source.port.js';
 import type { TokenHasher } from '../modules/verification/application/ports/token-hasher.port.js';
 import type { SandboxAttestationIssuer } from '../modules/verification/application/ports/sandbox-attestation-issuer.port.js';
@@ -29,6 +33,7 @@ const HOLDER_TOKEN = Buffer.from(TOKEN_BYTES).toString('base64url');
 const TOKEN_HASH = new Uint8Array(32).fill(0x33);
 const CLAIM_KEY = '44'.repeat(32);
 const NOW = new Date('2026-07-16T12:00:00.000Z');
+const VERIFIED_AT = NOW;
 
 const membership: Membership = {
   userId: USER_ID,
@@ -51,6 +56,7 @@ function record(overrides: Partial<VerificationRecord> = {}): VerificationRecord
     providerId: 1,
     validUntil: 2_000_000_000n,
     createdAt: NOW,
+    verifiedAt: null,
     ...overrides,
   };
 }
@@ -77,6 +83,14 @@ function setup(options: { memberships?: Membership[] } = {}) {
       kind: 'bound',
       request: record({ claimKey: Buffer.from(CLAIM_KEY, 'hex') }),
     })),
+    completeByHolderToken: vi.fn(async (): Promise<CompleteRequestResult> => ({
+      kind: 'verified',
+      request: record({
+        status: 'verified',
+        claimKey: Buffer.from(CLAIM_KEY, 'hex'),
+        verifiedAt: VERIFIED_AT,
+      }),
+    })),
   };
   const random: RandomSource = {
     randomUUID: vi.fn(() => REQUEST_ID),
@@ -97,14 +111,26 @@ function setup(options: { memberships?: Membership[] } = {}) {
       signature: { announcement: { x: 1n, y: 2n }, response: 3n },
     })),
   };
-  const service = new VerificationApplicationService(repository, random, hasher, issuer, {
+  const reader: PublicClaimReader = {
+    readClaim: vi.fn(async () => ({
+      providerRegistered: true,
+      claim: {
+        claimKey: Buffer.from(CLAIM_KEY, 'hex'),
+        thresholdMinor: 600000n,
+        credentialType: 1,
+        validUntil: 2_000_000_000n,
+        providerId: 1,
+      },
+    })),
+  };
+  const service = new VerificationApplicationService(repository, random, hasher, issuer, reader, {
     now: () => NOW,
     requestTtlSeconds: 604800,
     providerId: 1,
     holderBaseUrl: 'http://127.0.0.1:3113',
     sandboxIncomeMinor: 850000n,
   });
-  return { service, repository, hasher, issuer, getInserted: () => inserted };
+  return { service, repository, hasher, issuer, reader, getInserted: () => inserted };
 }
 
 describe('VerificationApplicationService', () => {
@@ -230,5 +256,123 @@ describe('VerificationApplicationService', () => {
       service.issueSandboxAttestation(REQUEST_ID, HOLDER_TOKEN, { claimKey: CLAIM_KEY }),
     ).rejects.toThrow(VerificationRequestNotPendingError);
     expect(issuer.issue).toHaveBeenCalledOnce();
+  });
+
+  it('returns pending while the exact claim is not indexed', async () => {
+    const { service, repository, reader } = setup();
+    vi.mocked(repository.findPublicByHolderToken).mockResolvedValue({
+      kind: 'found',
+      request: record({ claimKey: Buffer.from(CLAIM_KEY, 'hex') }),
+    });
+    vi.mocked(reader.readClaim).mockResolvedValue({ providerRegistered: true, claim: null });
+
+    await expect(service.complete(REQUEST_ID, HOLDER_TOKEN)).resolves.toEqual({
+      outcome: 'pending',
+      retryAfterMs: 2000,
+    });
+    expect(repository.completeByHolderToken).not.toHaveBeenCalled();
+  });
+
+  it('accepts only an exact public claim and persists verification atomically', async () => {
+    const { service, repository } = setup();
+    const bound = record({ claimKey: Buffer.from(CLAIM_KEY, 'hex') });
+    vi.mocked(repository.findPublicByHolderToken).mockResolvedValue({ kind: 'found', request: bound });
+
+    await expect(service.complete(REQUEST_ID, HOLDER_TOKEN)).resolves.toEqual({
+      outcome: 'verified',
+      verifiedAt: VERIFIED_AT.toISOString(),
+    });
+    expect(repository.completeByHolderToken).toHaveBeenCalledWith(
+      REQUEST_ID,
+      TOKEN_HASH,
+      expect.objectContaining({
+        claimKey: bound.claimKey,
+        thresholdMinor: 600000n,
+        credentialType: 1,
+        validUntil: 2_000_000_000n,
+        providerId: 1,
+      }),
+      VERIFIED_AT,
+      BigInt(Math.floor(NOW.getTime() / 1000)),
+    );
+  });
+
+  it('fails closed with one public error for mismatched claims and removed providers', async () => {
+    const { service, repository, reader } = setup();
+    vi.mocked(repository.findPublicByHolderToken).mockResolvedValue({
+      kind: 'found',
+      request: record({ claimKey: Buffer.from(CLAIM_KEY, 'hex') }),
+    });
+    const exactClaim = {
+      claimKey: Buffer.from(CLAIM_KEY, 'hex'),
+      thresholdMinor: 600000n,
+      credentialType: 1,
+      validUntil: 2_000_000_000n,
+      providerId: 1,
+    };
+    for (const mismatchedClaim of [
+      { ...exactClaim, claimKey: new Uint8Array(32).fill(0xaa) },
+      { ...exactClaim, thresholdMinor: 599999n },
+      { ...exactClaim, credentialType: 2 },
+      { ...exactClaim, validUntil: 1_999_999_999n },
+      { ...exactClaim, providerId: 2 },
+    ]) {
+      vi.mocked(reader.readClaim).mockResolvedValue({
+        providerRegistered: true,
+        claim: mismatchedClaim,
+      });
+      await expect(service.complete(REQUEST_ID, HOLDER_TOKEN)).rejects.toThrow(
+        ClaimNotAcceptedError,
+      );
+    }
+
+    vi.mocked(reader.readClaim).mockResolvedValue({
+      providerRegistered: false,
+      claim: exactClaim,
+    });
+    await expect(service.complete(REQUEST_ID, HOLDER_TOKEN)).rejects.toThrow(
+      ClaimNotAcceptedError,
+    );
+    expect(repository.completeByHolderToken).not.toHaveBeenCalled();
+  });
+
+  it('maps reader failures to a controlled chain-read error', async () => {
+    const { service, repository, reader } = setup();
+    vi.mocked(repository.findPublicByHolderToken).mockResolvedValue({
+      kind: 'found',
+      request: record({ claimKey: Buffer.from(CLAIM_KEY, 'hex') }),
+    });
+    vi.mocked(reader.readClaim).mockRejectedValue(new Error('indexer offline'));
+
+    await expect(service.complete(REQUEST_ID, HOLDER_TOKEN)).rejects.toThrow(
+      ChainReadUnavailableError,
+    );
+  });
+
+  it('never reads the chain for terminal requests and keeps verified completion idempotent', async () => {
+    const { service, repository, reader } = setup();
+    for (const status of ['expired', 'revoked'] as const) {
+      vi.mocked(repository.findPublicByHolderToken).mockResolvedValueOnce({
+        kind: 'found',
+        request: record({ status, claimKey: Buffer.from(CLAIM_KEY, 'hex') }),
+      });
+      await expect(service.complete(REQUEST_ID, HOLDER_TOKEN)).rejects.toThrow(
+        VerificationRequestNotPendingError,
+      );
+    }
+
+    vi.mocked(repository.findPublicByHolderToken).mockResolvedValueOnce({
+      kind: 'found',
+      request: record({
+        status: 'verified',
+        claimKey: Buffer.from(CLAIM_KEY, 'hex'),
+        verifiedAt: VERIFIED_AT,
+      }),
+    });
+    await expect(service.complete(REQUEST_ID, HOLDER_TOKEN)).resolves.toEqual({
+      outcome: 'verified',
+      verifiedAt: VERIFIED_AT.toISOString(),
+    });
+    expect(reader.readClaim).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,5 @@
 import type { CredentialType, VerificationStatus } from '@gloam/domain';
+import type { PublicClaimSnapshot } from './public-claim-reader.port.js';
 
 export interface Membership {
   readonly userId: string;
@@ -20,6 +21,7 @@ export interface VerificationRecord {
   readonly providerId: number;
   readonly validUntil: bigint;
   readonly createdAt: Date;
+  readonly verifiedAt: Date | null;
 }
 
 export type RevokeRequestResult =
@@ -35,6 +37,13 @@ export type BindClaimKeyResult =
   | { readonly kind: 'bound'; readonly request: VerificationRecord }
   | { readonly kind: 'unauthorized' }
   | { readonly kind: 'claim-key-conflict' }
+  | { readonly kind: 'not-pending'; readonly status: VerificationStatus };
+
+export type CompleteRequestResult =
+  | { readonly kind: 'verified'; readonly request: VerificationRecord }
+  | { readonly kind: 'already-verified'; readonly request: VerificationRecord }
+  | { readonly kind: 'unauthorized' }
+  | { readonly kind: 'claim-not-accepted' }
   | { readonly kind: 'not-pending'; readonly status: VerificationStatus };
 
 export interface VerificationRepository {
@@ -63,6 +72,13 @@ export interface VerificationRepository {
     claimKey: Uint8Array,
     nowUnixSeconds: bigint,
   ): Promise<BindClaimKeyResult>;
+  completeByHolderToken(
+    requestId: string,
+    tokenHash: Uint8Array,
+    claim: PublicClaimSnapshot,
+    verifiedAt: Date,
+    nowUnixSeconds: bigint,
+  ): Promise<CompleteRequestResult>;
 }
 
 export const VERIFICATION_REPOSITORY = Symbol('VerificationRepository');

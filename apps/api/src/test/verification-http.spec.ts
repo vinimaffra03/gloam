@@ -6,6 +6,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AUTH_TOKEN_VERIFIER } from '../modules/auth/application/ports/auth-token-verifier.port.js';
 import { SupabaseAuthGuard } from '../modules/auth/presentation/http/supabase-auth.guard.js';
 import { VerificationApplicationService } from '../modules/verification/application/verification-application.service.js';
+import {
+  ChainReadUnavailableError,
+  ClaimNotAcceptedError,
+} from '../modules/verification/application/errors.js';
 import { PublicVerificationController } from '../modules/verification/presentation/http/public-verification.controller.js';
 import { VerificationController } from '../modules/verification/presentation/http/verification.controller.js';
 import { ApiExceptionFilter } from '../shared/filters/api-exception.filter.js';
@@ -24,6 +28,7 @@ const verificationRequest = {
   providerId: 1,
   validUntil: '2000000000',
   claimKey: null,
+  verifiedAt: null,
   createdAt: '2026-07-16T12:00:00.000Z',
 };
 
@@ -42,9 +47,14 @@ describe('verification HTTP routes', () => {
     get: vi.fn(async () => verificationRequest),
     revoke: vi.fn(async () => ({ ...verificationRequest, status: 'revoked' as const })),
     getPublic: vi.fn(async () => {
-      const { createdAt: _createdAt, ...publicRequest } = verificationRequest;
+      const {
+        createdAt: _createdAt,
+        verifiedAt: _verifiedAt,
+        ...publicRequest
+      } = verificationRequest;
       return publicRequest;
     }),
+    complete: vi.fn(async () => ({ outcome: 'pending' as const, retryAfterMs: 2000 as const })),
     issueSandboxAttestation: vi.fn(async () => ({
       providerId: 1,
       incomeMinor: '850000',
@@ -103,7 +113,7 @@ describe('verification HTTP routes', () => {
       .expect(201);
   });
 
-  it('exposes holder read and strict sandbox issuance but no complete endpoint', async () => {
+  it('exposes holder read, strict sandbox issuance, and server-decided completion', async () => {
     await request(app.getHttpServer())
       .get(`/v1/public/verification-requests/${REQUEST_ID}`)
       .set('Authorization', `Holder ${TOKEN}`)
@@ -122,6 +132,31 @@ describe('verification HTTP routes', () => {
     await request(app.getHttpServer())
       .post(`/v1/public/verification-requests/${REQUEST_ID}/complete`)
       .set('Authorization', `Holder ${TOKEN}`)
-      .expect(404);
+      .expect(200)
+      .expect({ outcome: 'pending', retryAfterMs: 2000 });
+    expect(service.complete).toHaveBeenCalledWith(REQUEST_ID, TOKEN);
+
+    await request(app.getHttpServer())
+      .post(`/v1/public/verification-requests/${REQUEST_ID}/complete`)
+      .set('Authorization', `Holder ${TOKEN}`)
+      .send({ outcome: 'verified', incomeMinor: '850000' })
+      .expect(400)
+      .expect(({ body }) => expect(body).toMatchObject({ code: 'VALIDATION_ERROR' }));
+
+    service.complete.mockRejectedValueOnce(new ClaimNotAcceptedError());
+    await request(app.getHttpServer())
+      .post(`/v1/public/verification-requests/${REQUEST_ID}/complete`)
+      .set('Authorization', `Holder ${TOKEN}`)
+      .send({})
+      .expect(409)
+      .expect(({ body }) => expect(body).toMatchObject({ code: 'CLAIM_NOT_ACCEPTED' }));
+
+    service.complete.mockRejectedValueOnce(new ChainReadUnavailableError());
+    await request(app.getHttpServer())
+      .post(`/v1/public/verification-requests/${REQUEST_ID}/complete`)
+      .set('Authorization', `Holder ${TOKEN}`)
+      .send({})
+      .expect(503)
+      .expect(({ body }) => expect(body).toMatchObject({ code: 'CHAIN_READ_UNAVAILABLE' }));
   });
 });

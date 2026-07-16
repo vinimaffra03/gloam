@@ -169,7 +169,83 @@ export default tseslint.config(
                 "../../api/*",
               ],
               message:
-                "Web screens must stay behind CredentialBackend and must not import dev-holder routes or server internals.",
+                "Web screens must use declared feature ports and must not import dev-holder routes or server internals.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: [
+      "apps/web/src/app/login/**/*.{ts,tsx}",
+      "apps/web/src/app/verifier/**/*.{ts,tsx}",
+      "apps/web/src/features/portal/**/*.{ts,tsx}",
+      "apps/web/src/lib/auth.ts",
+      "apps/web/src/lib/supabase/**/*.{ts,tsx}",
+      "apps/web/src/lib/verificationApi.ts",
+    ],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@gloam/api",
+                "@gloam/api/*",
+                "@gloam/contract",
+                "@gloam/contract/*",
+                "@midnight-ntwrk/*",
+                "@nestjs/*",
+                "@/app/api/dev-holder/*",
+                "@/features/holder/*",
+                "@/features/issuer/*",
+                "@/features/product-holder/*",
+                "@/features/verifier/*",
+                "@/lib/holder/*",
+                "@/lib/lace/*",
+                "@/lib/*Backend",
+                "@/lib/CredentialBackendContext",
+                "@/server/*",
+              ],
+              message:
+                "Verifier product and auth surfaces must stay independent from Midnight, holder proving, and /demo infrastructure.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: [
+      "apps/web/src/app/prove/**/*.{ts,tsx}",
+      "apps/web/src/features/product-holder/**/*.{ts,tsx}",
+    ],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@gloam/api",
+                "@gloam/api/*",
+                "@gloam/contract",
+                "@gloam/contract/*",
+                "@midnight-ntwrk/*",
+                "@nestjs/*",
+                "@/app/api/dev-holder/*",
+                "@/features/holder/*",
+                "@/features/issuer/*",
+                "@/features/verifier/*",
+                "@/lib/lace/*",
+                "@/lib/*Backend",
+                "@/lib/CredentialBackendContext",
+                "@/server/*",
+              ],
+              message:
+                "Product holder screens must use lib/holder ports and adapters, not Midnight runtime or /demo internals directly.",
             },
           ],
         },

@@ -42,7 +42,8 @@ enforce current time or off-chain revocation.
 
 The product verification API must compare all public claim metadata exactly to
 the stored request expectation, reject `now >= validUntil`, and reject revoked
-providers/attestations. It must not accept a merely higher threshold or a claim
+requests or providers. Attestation-level revocation is not part of the MVP. It
+must not accept a merely higher threshold or a claim
 from a different request, type, validity, or provider. Sandbox issuance signs
 first and then atomically binds the request `claimKey`; signer failure and
 concurrent state changes fail closed.
@@ -59,20 +60,28 @@ Allowed claims:
 - Contract V1.1 localnet is green on 2026-07-16. A clean reset/deploy registered
   provider `1`, and `pnpm localnet:e2e` generated a real proof and matched the
   exact typed claim metadata on contract
-  `ebba047b53910764af9432d83721ae70b670be059f020a1b20218ecdf05c13e7`.
+  `6a56fac5809a17dc82600dd829c15990d269b9dc63302e08e32773fb50ee5740`.
 - Preprod and the Lace live path remain blocked/unverified.
 - Sprint 2 adds local Supabase Auth and private Postgres persistence, an invited
   verifier portal at `/verifier`, request creation/list/detail/revocation, and
   holder-token-scoped sandbox issuance. Product browser and database gates run
   through `pnpm supabase:e2e` and `pnpm supabase:test`.
+- Sprint 3 is green in localnet on 2026-07-16. `pnpm mvp:localnet:e2e`
+  created three verifier requests, opened one one-time holder link anonymously,
+  generated a real Contract V1.1 proof, and let the API independently read and
+  atomically accept the exact claim on contract
+  `6a56fac5809a17dc82600dd829c15990d269b9dc63302e08e32773fb50ee5740`.
+- Product `/prove`, memory-only holder state, one-time link handoff, API-owned
+  completion, and the injected Midnight wallet adapter are implemented. Only
+  the localnet adapter has passed the full product journey.
 
 Prohibited claims:
 
 - No "preprod live", "testnet live", or "Lace live" until a public deployment
   and browser verification pass.
 - No "production ready".
-- No claim that `/prove`, product wallet/proving, API-owned chain confirmation,
-  hosted Supabase, or public preprod exists. Those are Sprint 3/4 work.
+- No claim that hosted Supabase, a public preprod contract, or a live Lace proof
+  exists. Those remain Sprint 4 publication work.
 - No PIN-based identity, global holder record, or highest-threshold semantics.
 - No issuer anonymity claim; `providerId` and provider keys may be public.
 - No legal, tenant-screening, credit-approval, or document-replacement claim.
@@ -87,10 +96,10 @@ The existing `CredentialBackend`, mock/localnet/Lace implementations, Lace
 the product architecture, custody model, authentication model, or persistence
 model.
 
-Product `/verifier`, Supabase-backed request state, authentication, durable
-persistence, expiry, revocation, and sandbox attestation are implemented in
-Sprint 2. `/prove`, wallet/proof submission, and API-owned Midnight confirmation
-remain Sprint 3 work.
+Product `/verifier`, `/prove`, Supabase-backed request state, authentication,
+durable persistence, expiry, revocation, sandbox attestation, holder proof
+submission, and API-owned Midnight confirmation are implemented. The product
+localnet route is dev-only and refuses any network except `undeployed`.
 
 ## TDD And Boundaries
 
@@ -115,6 +124,7 @@ pnpm --filter @gloam/contract test
 pnpm --filter @gloam/api test
 pnpm supabase:test
 pnpm supabase:e2e
+pnpm mvp:localnet:e2e
 pnpm --filter @gloam/contract test:compile  # required after Compact changes
 ```
 

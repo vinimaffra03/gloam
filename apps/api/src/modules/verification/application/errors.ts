@@ -45,8 +45,14 @@ export class ClaimKeyConflictError extends VerificationApplicationError {
   }
 }
 
-export class InvalidConfigurationError extends VerificationApplicationError {
-  constructor(message = 'The verification service is not configured.') {
-    super('INVALID_CONFIGURATION', message, 500);
+export class ClaimNotAcceptedError extends VerificationApplicationError {
+  constructor() {
+    super('CLAIM_NOT_ACCEPTED', 'The public claim was not accepted.', 409);
+  }
+}
+
+export class ChainReadUnavailableError extends VerificationApplicationError {
+  constructor() {
+    super('CHAIN_READ_UNAVAILABLE', 'The public claim cannot be read right now.', 503);
   }
 }

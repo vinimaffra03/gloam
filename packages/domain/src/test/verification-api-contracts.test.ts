@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   CredentialType,
   apiErrorSchema,
+  completeVerificationRequestSchema,
+  completeVerificationResponseSchema,
   createVerificationRequestRequestSchema,
   createVerificationRequestResponseSchema,
   meResponseSchema,
@@ -22,6 +24,7 @@ const request = {
   providerId: 1,
   validUntil: '2000000000',
   claimKey: null,
+  verifiedAt: null,
   createdAt: '2026-07-16T12:00:00.000Z',
 } as const;
 
@@ -69,10 +72,39 @@ describe('verification API contracts', () => {
   });
 
   it('keeps the public holder view metadata-only', () => {
-    const { createdAt: _createdAt, ...publicRequest } = request;
+    const { createdAt: _createdAt, verifiedAt: _verifiedAt, ...publicRequest } = request;
     expect(publicVerificationRequestSchema.parse(publicRequest)).toEqual(publicRequest);
     expect(() =>
       publicVerificationRequestSchema.parse({ ...publicRequest, incomeMinor: '850000' }),
+    ).toThrow();
+  });
+
+  it('keeps completion responses strict and discriminated', () => {
+    expect(completeVerificationRequestSchema.parse(undefined)).toEqual({});
+    expect(completeVerificationRequestSchema.parse({})).toEqual({});
+    expect(() =>
+      completeVerificationRequestSchema.parse({ outcome: 'verified', incomeMinor: '850000' }),
+    ).toThrow();
+
+    expect(
+      completeVerificationResponseSchema.parse({ outcome: 'pending', retryAfterMs: 2000 }),
+    ).toEqual({ outcome: 'pending', retryAfterMs: 2000 });
+    expect(
+      completeVerificationResponseSchema.parse({
+        outcome: 'verified',
+        verifiedAt: '2026-07-16T12:05:00.000Z',
+      }),
+    ).toEqual({ outcome: 'verified', verifiedAt: '2026-07-16T12:05:00.000Z' });
+
+    expect(() =>
+      completeVerificationResponseSchema.parse({
+        outcome: 'verified',
+        verifiedAt: '2026-07-16T12:05:00.000Z',
+        incomeMinor: '850000',
+      }),
+    ).toThrow();
+    expect(() =>
+      completeVerificationResponseSchema.parse({ outcome: 'pending', retryAfterMs: 1000 }),
     ).toThrow();
   });
 

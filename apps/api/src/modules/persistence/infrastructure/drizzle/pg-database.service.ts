@@ -1,7 +1,7 @@
 import { Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
-import { InvalidConfigurationError } from '../../../verification/application/errors.js';
+import { InvalidConfigurationError } from '../../../../shared/errors/invalid-configuration.error.js';
 import { databaseSchema } from './schema.js';
 
 @Injectable()

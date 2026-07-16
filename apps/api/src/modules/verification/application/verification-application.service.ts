@@ -2,7 +2,9 @@ import {
   ClaimKey,
   CredentialType,
   Threshold,
+  credentialTypeToCode,
   type AttestationResponse,
+  type CompleteVerificationResponse,
   type CreateVerificationRequestRequest,
   type CreateVerificationRequestResponse,
   type MeResponse,
@@ -13,13 +15,19 @@ import {
 import type { AuthenticatedUser } from '../../auth/application/ports/auth-token-verifier.port.js';
 import {
   ClaimKeyConflictError,
-  InvalidConfigurationError,
+  ChainReadUnavailableError,
+  ClaimNotAcceptedError,
   InvalidHolderTokenError,
   MembershipConflictError,
   MembershipRequiredError,
   VerificationRequestNotFoundError,
   VerificationRequestNotPendingError,
 } from './errors.js';
+import { InvalidConfigurationError } from '../../../shared/errors/invalid-configuration.error.js';
+import type {
+  PublicClaimReader,
+  PublicClaimSnapshot,
+} from './ports/public-claim-reader.port.js';
 import type { RandomSource } from './ports/random-source.port.js';
 import type { SandboxAttestationIssuer } from './ports/sandbox-attestation-issuer.port.js';
 import type { TokenHasher } from './ports/token-hasher.port.js';
@@ -43,6 +51,7 @@ export class VerificationApplicationService {
     private readonly random: RandomSource,
     private readonly tokenHasher: TokenHasher,
     private readonly sandboxIssuer: SandboxAttestationIssuer,
+    private readonly publicClaimReader: PublicClaimReader,
     private readonly config: VerificationApplicationConfig,
   ) {
     if (!Number.isSafeInteger(config.requestTtlSeconds) || config.requestTtlSeconds <= 0) {
@@ -86,6 +95,7 @@ export class VerificationApplicationService {
       providerId: this.config.providerId,
       validUntil: nowUnixSeconds + BigInt(this.config.requestTtlSeconds),
       createdAt: now,
+      verifiedAt: null,
     };
     const created = await this.repository.create(record);
     const baseUrl = this.config.holderBaseUrl.replace(/\/$/, '');
@@ -194,6 +204,54 @@ export class VerificationApplicationService {
     };
   }
 
+  async complete(
+    requestId: string,
+    holderToken: string,
+  ): Promise<CompleteVerificationResponse> {
+    const tokenHash = this.hashHolderToken(holderToken);
+    const candidate = await this.repository.findPublicByHolderToken(
+      requestId,
+      tokenHash,
+      this.nowUnixSeconds(),
+    );
+    if (candidate.kind === 'unauthorized') throw new InvalidHolderTokenError();
+    if (candidate.request.status === 'verified') {
+      return this.toVerifiedResponse(candidate.request);
+    }
+    if (candidate.request.status !== 'pending') throw new VerificationRequestNotPendingError();
+    if (!candidate.request.claimKey) throw new ClaimNotAcceptedError();
+
+    let readResult: Awaited<ReturnType<PublicClaimReader['readClaim']>>;
+    try {
+      readResult = await this.publicClaimReader.readClaim(
+        candidate.request.claimKey,
+        candidate.request.providerId,
+      );
+    } catch {
+      throw new ChainReadUnavailableError();
+    }
+    if (!readResult.claim) return { outcome: 'pending', retryAfterMs: 2000 };
+    if (
+      !readResult.providerRegistered ||
+      !this.matchesExpectedClaim(candidate.request, readResult.claim)
+    ) {
+      throw new ClaimNotAcceptedError();
+    }
+
+    const verifiedAt = this.config.now();
+    const completed = await this.repository.completeByHolderToken(
+      requestId,
+      tokenHash,
+      readResult.claim,
+      verifiedAt,
+      BigInt(Math.floor(verifiedAt.getTime() / 1000)),
+    );
+    if (completed.kind === 'unauthorized') throw new InvalidHolderTokenError();
+    if (completed.kind === 'claim-not-accepted') throw new ClaimNotAcceptedError();
+    if (completed.kind === 'not-pending') throw new VerificationRequestNotPendingError();
+    return this.toVerifiedResponse(completed.request);
+  }
+
   private async resolveMembership(userId: string): Promise<Membership> {
     const memberships = await this.repository.findMembershipsByUserId(userId);
     if (memberships.length === 0) throw new MembershipRequiredError();
@@ -217,8 +275,28 @@ export class VerificationApplicationService {
   private toDto(record: VerificationRecord): VerificationRequestDTO {
     return {
       ...this.toPublicDto(record),
+      verifiedAt: record.verifiedAt?.toISOString() ?? null,
       createdAt: record.createdAt.toISOString(),
     };
+  }
+
+  private matchesExpectedClaim(
+    request: VerificationRecord,
+    claim: PublicClaimSnapshot,
+  ): boolean {
+    return (
+      request.claimKey !== null &&
+      Buffer.from(request.claimKey).equals(Buffer.from(claim.claimKey)) &&
+      claim.thresholdMinor === request.thresholdMinor &&
+      claim.credentialType === credentialTypeToCode(request.credentialType) &&
+      claim.validUntil === request.validUntil &&
+      claim.providerId === request.providerId
+    );
+  }
+
+  private toVerifiedResponse(record: VerificationRecord): CompleteVerificationResponse {
+    if (!record.verifiedAt) throw new Error('Verified request is missing verifiedAt.');
+    return { outcome: 'verified', verifiedAt: record.verifiedAt.toISOString() };
   }
 
   private toPublicDto(record: VerificationRecord): PublicVerificationRequestDTO {

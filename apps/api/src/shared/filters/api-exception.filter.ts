@@ -14,6 +14,7 @@ import {
   UnknownProviderError,
 } from '../../modules/credentials/application/errors.js';
 import { VerificationApplicationError } from '../../modules/verification/application/errors.js';
+import { InvalidConfigurationError } from '../errors/invalid-configuration.error.js';
 
 @Catch()
 export class ApiExceptionFilter implements ExceptionFilter {
@@ -28,7 +29,8 @@ export class ApiExceptionFilter implements ExceptionFilter {
   private map(exception: unknown): { status: number; body: ApiError } {
     if (
       exception instanceof VerificationApplicationError ||
-      exception instanceof AuthApplicationError
+      exception instanceof AuthApplicationError ||
+      exception instanceof InvalidConfigurationError
     ) {
       return {
         status: exception.statusCode,

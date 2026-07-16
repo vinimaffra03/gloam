@@ -34,9 +34,27 @@ test('operator creates, reviews, lists and revokes a R$6,000 request', async ({ 
   const threshold = page.getByLabel(/minimum monthly income|income threshold|threshold/i).first();
   await threshold.fill('6000');
   await activateWithKeyboard(page.getByRole('button', { name: /create request/i }));
-  await page.waitForURL(/\/verifier\/(?!new(?:\/|$))[^/?#]+(?:\?|$)/);
+  await expect(page.getByRole('heading', { name: /share the private holder link/i })).toBeVisible();
+  await expect(page).toHaveURL(/\/verifier\/new(?:\?|$)/);
 
-  const detailPath = new URL(page.url()).pathname;
+  const holderLink = page.getByRole('textbox', { name: /holder link/i });
+  let holderUrlText = await holderLink.inputValue();
+  await holderLink.evaluate((element: HTMLInputElement) => { element.value = '[REDACTED]'; });
+  const holderUrl = new URL(holderUrlText);
+  holderUrlText = '';
+  expect(holderUrl.pathname).toMatch(/^\/prove\/[0-9a-f-]+$/i);
+  expect(holderUrl.hash).toMatch(/^#token=[A-Za-z0-9_-]+$/);
+  expect(holderUrl.search).toBe('');
+  holderUrl.hash = '';
+
+  const viewRequest = page.getByRole('link', { name: /view request/i });
+  const detailHref = await viewRequest.getAttribute('href');
+  if (!detailHref) throw new Error('The one-time handoff did not expose a request detail link.');
+  const detailPath = new URL(detailHref, page.url()).pathname;
+  await activateWithKeyboard(viewRequest);
+  await page.waitForURL((url) => url.pathname === detailPath);
+
+  await expect(page.getByText(/R\$\s*6(?:[.,]?000)(?:[.,]00)?/i).first()).toBeVisible();
   const detailText = await page.locator('main').innerText();
   expectSixThousandReais(detailText);
   await expect(page.getByText(/monthly income,?\s*brl/i)).toBeVisible();

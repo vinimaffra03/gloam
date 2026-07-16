@@ -18,14 +18,14 @@ export const privateSchema = pgSchema('gloam_private');
 export const organizations = privateSchema.table('organizations', {
   id: uuid('id').primaryKey(),
   name: text('name').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const organizationMembers = privateSchema.table('organization_members', {
   organizationId: uuid('organization_id').notNull(),
   userId: uuid('user_id').notNull(),
-  role: text('role').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  role: text('role').notNull().default('operator'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const verificationRequests = privateSchema.table('verification_requests', {
@@ -39,9 +39,9 @@ export const verificationRequests = privateSchema.table('verification_requests',
   claimKey: bytea('claim_key'),
   providerId: numeric('provider_id', { precision: 5, scale: 0 }).notNull(),
   validUntil: numeric('valid_until', { precision: 20, scale: 0 }).notNull(),
-  status: text('status').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+  status: text('status').notNull().default('pending'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
   verifiedAt: timestamp('verified_at', { withTimezone: true }),
 });
@@ -54,16 +54,16 @@ export const verificationResults = privateSchema.table('verification_results', {
   credentialType: smallint('credential_type').notNull(),
   providerId: numeric('provider_id', { precision: 5, scale: 0 }).notNull(),
   validUntil: numeric('valid_until', { precision: 20, scale: 0 }).notNull(),
-  verifiedAt: timestamp('verified_at', { withTimezone: true }).notNull(),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const verificationEvents = privateSchema.table('verification_events', {
-  id: bigint('id', { mode: 'bigint' }).primaryKey(),
+  id: bigint('id', { mode: 'bigint' }).primaryKey().generatedAlwaysAsIdentity(),
   organizationId: uuid('organization_id').notNull(),
   requestId: uuid('request_id').notNull(),
   actorUserId: uuid('actor_user_id'),
   eventType: text('event_type').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const databaseSchema = {

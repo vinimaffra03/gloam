@@ -1,9 +1,13 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
+const supabaseOrigin = new URL(
+  process.env.GLOAM_E2E_SUPABASE_URL ?? 'http://127.0.0.1:54321',
+).origin;
+
 const observedOrigins = new Set([
   new URL(process.env.GLOAM_E2E_WEB_URL ?? 'http://127.0.0.1:3113').origin,
   new URL(process.env.GLOAM_E2E_API_URL ?? 'http://127.0.0.1:3001').origin,
-  new URL(process.env.GLOAM_E2E_SUPABASE_URL ?? 'http://127.0.0.1:54321').origin,
+  supabaseOrigin,
 ]);
 
 export interface RuntimeObserver {
@@ -12,6 +16,7 @@ export interface RuntimeObserver {
 
 interface RuntimeObserverOptions {
   allowedConsoleErrors?: readonly RegExp[];
+  strictOrigins?: boolean;
 }
 
 export function observeRuntime(
@@ -29,6 +34,21 @@ export function observeRuntime(
     }
   });
   page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    const isSupabaseOtpVerification =
+      url.origin === supabaseOrigin && url.pathname === '/auth/v1/verify';
+    if (url.searchParams.has('token') && !isSupabaseOtpVerification) {
+      errors.push(`privacy: ${request.method()} request placed the holder token in a query string`);
+    }
+    if (
+      options.strictOrigins &&
+      (url.protocol === 'http:' || url.protocol === 'https:') &&
+      !observedOrigins.has(url.origin)
+    ) {
+      errors.push(`unexpected-origin: ${request.method()} ${url.origin}${url.pathname}`);
+    }
+  });
   page.on('requestfailed', (request) => {
     if (request.failure()?.errorText === 'net::ERR_ABORTED') return;
     let origin: string;
@@ -43,12 +63,45 @@ export function observeRuntime(
       );
     }
   });
+  page.on('response', (response) => {
+    if (response.status() < 500) return;
+    const url = new URL(response.url());
+    if (observedOrigins.has(url.origin)) {
+      errors.push(`http-${response.status()}: ${response.request().method()} ${url.origin}${url.pathname}`);
+    }
+  });
 
   return {
     assertClean(): void {
       expect(errors, errors.join('\n')).toEqual([]);
     },
   };
+}
+
+export async function expectAccessibleBasics(page: Page): Promise<void> {
+  await expect(page.getByRole('main')).toHaveCount(1);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+
+  const issues = await page.evaluate(() => {
+    const duplicateIds = [...document.querySelectorAll<HTMLElement>('[id]')]
+      .map((element) => element.id)
+      .filter((id, index, ids) => id !== '' && ids.indexOf(id) !== index);
+    const unnamedButtons = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .filter((button) => button.offsetParent !== null)
+      .filter((button) => !(button.getAttribute('aria-label') ?? button.textContent ?? '').trim())
+      .length;
+    const imagesWithoutAlt = [...document.querySelectorAll<HTMLImageElement>('img')]
+      .filter((image) => !image.hasAttribute('alt'))
+      .length;
+
+    return { duplicateIds: [...new Set(duplicateIds)], unnamedButtons, imagesWithoutAlt };
+  });
+
+  expect(issues, JSON.stringify(issues)).toEqual({
+    duplicateIds: [],
+    unnamedButtons: 0,
+    imagesWithoutAlt: 0,
+  });
 }
 
 export async function expectHealthyPage(page: Page): Promise<void> {

@@ -1,6 +1,9 @@
 import {
+  completeVerificationRequestSchema,
   sandboxAttestationRequestSchema,
   type AttestationResponse,
+  type CompleteVerificationRequest,
+  type CompleteVerificationResponse,
   type PublicVerificationRequestDTO,
   type SandboxAttestationRequest,
 } from '@gloam/domain';
@@ -9,6 +12,8 @@ import {
   Controller,
   Get,
   Headers,
+  HttpCode,
+  HttpStatus,
   Inject,
   Param,
   ParseUUIDPipe,
@@ -44,5 +49,15 @@ export class PublicVerificationController {
       parseHolderAuthorization(authorization),
       body,
     );
+  }
+
+  @Post(':id/complete')
+  @HttpCode(HttpStatus.OK)
+  complete(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) requestId: string,
+    @Headers('authorization') authorization: string | undefined,
+    @Body(new ZodValidationPipe(completeVerificationRequestSchema)) _body: CompleteVerificationRequest,
+  ): Promise<CompleteVerificationResponse> {
+    return this.verification.complete(requestId, parseHolderAuthorization(authorization));
   }
 }

@@ -36,8 +36,10 @@ describe('demo-only Contract V1.1 seam', () => {
     expect(proveRoute).not.toMatch(/\bpin\b/i);
   });
 
-  it('keeps the Sprint 2 verifier portal separate from the Sprint 3 holder proof route', () => {
+  it('keeps the verifier portal and Sprint 3 holder proof as separate route surfaces', () => {
     expect(existsSync(join(webRoot, 'src', 'app', 'verifier'))).toBe(true);
-    expect(existsSync(join(webRoot, 'src', 'app', 'prove'))).toBe(false);
+    expect(existsSync(join(webRoot, 'src', 'app', 'prove'))).toBe(true);
+    expect(readFileSync(join(webRoot, 'src', 'app', 'prove', '[requestId]', 'page.tsx'), 'utf8'))
+      .toContain('ProductHolderFlow');
   });
 });

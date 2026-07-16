@@ -1,9 +1,22 @@
-import { CredentialType, type VerificationStatus } from '@gloam/domain';
+import {
+  CredentialType,
+  credentialTypeToCode,
+  type VerificationStatus,
+} from '@gloam/domain';
 import { Inject, Injectable } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { PgDatabaseService } from '../../../persistence/infrastructure/drizzle/pg-database.service.js';
+import {
+  organizationMembers,
+  organizations,
+  verificationEvents,
+  verificationRequests,
+  verificationResults,
+} from '../../../persistence/infrastructure/drizzle/schema.js';
+import type { PublicClaimSnapshot } from '../../application/ports/public-claim-reader.port.js';
 import type {
   BindClaimKeyResult,
+  CompleteRequestResult,
   Membership,
   PublicRequestResult,
   RevokeRequestResult,
@@ -11,14 +24,9 @@ import type {
   VerificationRepository,
 } from '../../application/ports/verification-repository.port.js';
 
-interface MembershipRow {
-  readonly user_id: string;
-  readonly organization_id: string;
-  readonly organization_name: string;
-  readonly role: string;
-}
+type VerificationRow = typeof verificationRequests.$inferSelect;
 
-interface VerificationRow {
+interface RawVerificationRow {
   readonly id: string;
   readonly organization_id: string;
   readonly created_by: string;
@@ -31,12 +39,13 @@ interface VerificationRow {
   readonly provider_id: string;
   readonly valid_until: string;
   readonly created_at: Date | string;
+  readonly verified_at: Date | string | null;
 }
 
 const REQUEST_COLUMNS = sql.raw(`
   id, organization_id, created_by, status, credential_type,
   threshold_minor, request_scope, token_hash, claim_key,
-  provider_id, valid_until, created_at
+  provider_id, valid_until, created_at, verified_at
 `);
 
 @Injectable()
@@ -44,62 +53,53 @@ export class PgVerificationRepository implements VerificationRepository {
   constructor(@Inject(PgDatabaseService) private readonly database: PgDatabaseService) {}
 
   async findMembershipsByUserId(userId: string): Promise<Membership[]> {
-    const result = await this.database.db.execute(sql`
-      select
-        member.user_id,
-        member.organization_id,
-        organization.name as organization_name,
-        member.role
-      from gloam_private.organization_members member
-      join gloam_private.organizations organization on organization.id = member.organization_id
-      where member.user_id = ${userId}::uuid
-      order by member.created_at asc
-      limit 2
-    `);
-    return (result.rows as unknown as MembershipRow[]).map((row) => ({
-      userId: row.user_id,
-      organizationId: row.organization_id,
-      organizationName: row.organization_name,
-      role: row.role as 'operator',
-    }));
+    const rows = await this.database.db
+      .select({
+        userId: organizationMembers.userId,
+        organizationId: organizationMembers.organizationId,
+        organizationName: organizations.name,
+        role: organizationMembers.role,
+      })
+      .from(organizationMembers)
+      .innerJoin(organizations, eq(organizations.id, organizationMembers.organizationId))
+      .where(eq(organizationMembers.userId, userId))
+      .orderBy(organizationMembers.createdAt)
+      .limit(2);
+
+    return rows.map((row) => {
+      if (row.role !== 'operator') throw new Error('Unsupported organization role in database.');
+      return { ...row, role: 'operator' };
+    });
   }
 
   async create(record: VerificationRecord): Promise<VerificationRecord> {
     return this.database.db.transaction(async (transaction) => {
-      const result = await transaction.execute(sql`
-        insert into gloam_private.verification_requests (
-          id, organization_id, created_by, credential_type, threshold_minor,
-          request_scope, token_hash, claim_key, provider_id, valid_until,
-          status, created_at, updated_at
-        ) values (
-          ${record.id}::uuid,
-          ${record.organizationId}::uuid,
-          ${record.createdBy}::uuid,
-          1,
-          ${record.thresholdMinor.toString()}::numeric,
-          ${Buffer.from(record.requestScope)}::bytea,
-          ${Buffer.from(record.tokenHash)}::bytea,
-          null,
-          ${record.providerId}::numeric,
-          ${record.validUntil.toString()}::numeric,
-          'pending',
-          ${record.createdAt},
-          ${record.createdAt}
-        )
-        returning ${REQUEST_COLUMNS}
-      `);
-      const row = this.firstRow(result.rows);
-      await transaction.execute(sql`
-        insert into gloam_private.verification_events (
-          organization_id, request_id, actor_user_id, event_type, created_at
-        ) values (
-          ${record.organizationId}::uuid,
-          ${record.id}::uuid,
-          ${record.createdBy}::uuid,
-          'created',
-          ${record.createdAt}
-        )
-      `);
+      const [row] = await transaction
+        .insert(verificationRequests)
+        .values({
+          id: record.id,
+          organizationId: record.organizationId,
+          createdBy: record.createdBy,
+          credentialType: 1,
+          thresholdMinor: record.thresholdMinor.toString(),
+          requestScope: Buffer.from(record.requestScope),
+          tokenHash: Buffer.from(record.tokenHash),
+          claimKey: null,
+          providerId: record.providerId.toString(),
+          validUntil: record.validUntil.toString(),
+          status: 'pending',
+          createdAt: record.createdAt,
+          updatedAt: record.createdAt,
+        })
+        .returning();
+      if (!row) throw new Error('Expected the request insert to return one row.');
+      await transaction.insert(verificationEvents).values({
+        organizationId: record.organizationId,
+        requestId: record.id,
+        actorUserId: record.createdBy,
+        eventType: 'created',
+        createdAt: record.createdAt,
+      });
       return this.toRecord(row);
     });
   }
@@ -123,14 +123,13 @@ export class PgVerificationRepository implements VerificationRepository {
         )
         select organization_id, id, 'expired' from expired
       `);
-      const result = await transaction.execute(sql`
-        select ${REQUEST_COLUMNS}
-        from gloam_private.verification_requests
-        where organization_id = ${organizationId}::uuid
-        order by created_at desc
-        limit 50
-      `);
-      return (result.rows as unknown as VerificationRow[]).map((row) => this.toRecord(row));
+      const rows = await transaction
+        .select()
+        .from(verificationRequests)
+        .where(eq(verificationRequests.organizationId, organizationId))
+        .orderBy(desc(verificationRequests.createdAt))
+        .limit(50);
+      return rows.map((row) => this.toRecord(row));
     });
   }
 
@@ -155,12 +154,16 @@ export class PgVerificationRepository implements VerificationRepository {
         )
         select organization_id, id, 'expired' from expired
       `);
-      const result = await transaction.execute(sql`
-        select ${REQUEST_COLUMNS}
-        from gloam_private.verification_requests
-        where id = ${requestId}::uuid and organization_id = ${organizationId}::uuid
-      `);
-      const row = result.rows[0] as unknown as VerificationRow | undefined;
+      const [row] = await transaction
+        .select()
+        .from(verificationRequests)
+        .where(
+          and(
+            eq(verificationRequests.id, requestId),
+            eq(verificationRequests.organizationId, organizationId),
+          ),
+        )
+        .limit(1);
       return row ? this.toRecord(row) : undefined;
     });
   }
@@ -193,7 +196,7 @@ export class PgVerificationRepository implements VerificationRepository {
         where id = ${requestId}::uuid and organization_id = ${organizationId}::uuid
         for update
       `);
-      const current = selected.rows[0] as unknown as VerificationRow | undefined;
+      const current = selected.rows[0] as unknown as RawVerificationRow | undefined;
       if (!current) return { kind: 'not-found' };
       if (current.status !== 'pending') {
         return { kind: 'not-pending', status: current.status as VerificationStatus };
@@ -214,7 +217,7 @@ export class PgVerificationRepository implements VerificationRepository {
           'revoked'
         )
       `);
-      return { kind: 'revoked', request: this.toRecord(this.firstRow(updated.rows)) };
+      return { kind: 'revoked', request: this.toRecord(this.fromRaw(this.firstRaw(updated.rows))) };
     });
   }
 
@@ -238,12 +241,16 @@ export class PgVerificationRepository implements VerificationRepository {
         )
         select organization_id, id, 'expired' from expired
       `);
-      const result = await transaction.execute(sql`
-        select ${REQUEST_COLUMNS}
-        from gloam_private.verification_requests
-        where id = ${requestId}::uuid and token_hash = ${Buffer.from(tokenHash)}::bytea
-      `);
-      const row = result.rows[0] as unknown as VerificationRow | undefined;
+      const [row] = await transaction
+        .select()
+        .from(verificationRequests)
+        .where(
+          and(
+            eq(verificationRequests.id, requestId),
+            eq(verificationRequests.tokenHash, Buffer.from(tokenHash)),
+          ),
+        )
+        .limit(1);
       return row ? { kind: 'found', request: this.toRecord(row) } : { kind: 'unauthorized' };
     });
   }
@@ -276,14 +283,14 @@ export class PgVerificationRepository implements VerificationRepository {
           where id = ${requestId}::uuid and token_hash = ${Buffer.from(tokenHash)}::bytea
           for update
         `);
-        const current = selected.rows[0] as unknown as VerificationRow | undefined;
+        const current = selected.rows[0] as unknown as RawVerificationRow | undefined;
         if (!current) return { kind: 'unauthorized' };
         if (current.status !== 'pending') {
           return { kind: 'not-pending', status: current.status as VerificationStatus };
         }
         if (current.claim_key) {
           return current.claim_key.equals(Buffer.from(claimKey))
-            ? { kind: 'bound', request: this.toRecord(current) }
+            ? { kind: 'bound', request: this.toRecord(this.fromRaw(current)) }
             : { kind: 'claim-key-conflict' };
         }
         const updated = await transaction.execute(sql`
@@ -301,7 +308,10 @@ export class PgVerificationRepository implements VerificationRepository {
             'claim_key_bound'
           )
         `);
-        return { kind: 'bound', request: this.toRecord(this.firstRow(updated.rows)) };
+        return {
+          kind: 'bound',
+          request: this.toRecord(this.fromRaw(this.firstRaw(updated.rows))),
+        };
       });
     } catch (error) {
       const wrapped = error as {
@@ -320,31 +330,136 @@ export class PgVerificationRepository implements VerificationRepository {
     }
   }
 
-  private firstRow(rows: unknown[]): VerificationRow {
-    const row = rows[0] as VerificationRow | undefined;
+  async completeByHolderToken(
+    requestId: string,
+    tokenHash: Uint8Array,
+    claim: PublicClaimSnapshot,
+    verifiedAt: Date,
+    nowUnixSeconds: bigint,
+  ): Promise<CompleteRequestResult> {
+    return this.database.db.transaction(async (transaction) => {
+      await transaction.execute(sql`
+        with expired as (
+          update gloam_private.verification_requests
+          set status = 'expired', updated_at = now()
+          where id = ${requestId}::uuid
+            and status = 'pending'
+            and valid_until <= ${nowUnixSeconds.toString()}::numeric
+          returning id, organization_id
+        )
+        insert into gloam_private.verification_events (
+          organization_id, request_id, event_type
+        )
+        select organization_id, id, 'expired' from expired
+      `);
+      const selected = await transaction.execute(sql`
+        select ${REQUEST_COLUMNS}
+        from gloam_private.verification_requests
+        where id = ${requestId}::uuid and token_hash = ${Buffer.from(tokenHash)}::bytea
+        for update
+      `);
+      const current = selected.rows[0] as unknown as RawVerificationRow | undefined;
+      if (!current) return { kind: 'unauthorized' };
+      const currentRecord = this.toRecord(this.fromRaw(current));
+      if (currentRecord.status === 'verified') {
+        return { kind: 'already-verified', request: currentRecord };
+      }
+      if (currentRecord.status !== 'pending') {
+        return { kind: 'not-pending', status: currentRecord.status };
+      }
+      if (!this.claimMatches(currentRecord, claim)) return { kind: 'claim-not-accepted' };
+
+      const updated = await transaction.execute(sql`
+        update gloam_private.verification_requests
+        set status = 'verified', verified_at = ${verifiedAt}, updated_at = ${verifiedAt}
+        where id = ${requestId}::uuid and status = 'pending'
+        returning ${REQUEST_COLUMNS}
+      `);
+      await transaction.insert(verificationResults).values({
+        requestId,
+        organizationId: current.organization_id,
+        claimKey: Buffer.from(claim.claimKey),
+        thresholdMinor: claim.thresholdMinor.toString(),
+        credentialType: claim.credentialType,
+        providerId: String(claim.providerId),
+        validUntil: claim.validUntil.toString(),
+        verifiedAt,
+      });
+      await transaction.insert(verificationEvents).values({
+        organizationId: current.organization_id,
+        requestId,
+        eventType: 'verified',
+        createdAt: verifiedAt,
+      });
+      return {
+        kind: 'verified',
+        request: this.toRecord(this.fromRaw(this.firstRaw(updated.rows))),
+      };
+    });
+  }
+
+  private claimMatches(record: VerificationRecord, claim: PublicClaimSnapshot): boolean {
+    return (
+      record.claimKey !== null &&
+      Buffer.from(record.claimKey).equals(Buffer.from(claim.claimKey)) &&
+      record.thresholdMinor === claim.thresholdMinor &&
+      credentialTypeToCode(record.credentialType) === claim.credentialType &&
+      record.providerId === claim.providerId &&
+      record.validUntil === claim.validUntil
+    );
+  }
+
+  private firstRaw(rows: unknown[]): RawVerificationRow {
+    const row = rows[0] as RawVerificationRow | undefined;
     if (!row) throw new Error('Expected the database write to return one row.');
     return row;
   }
 
-  private toRecord(row: VerificationRow): VerificationRecord {
-    if (Number(row.credential_type) !== 1) {
-      throw new Error('Unsupported credential type in database.');
-    }
-    const providerId = Number(row.provider_id);
-    if (!Number.isSafeInteger(providerId)) throw new Error('Invalid provider ID in database.');
+  private fromRaw(row: RawVerificationRow): VerificationRow {
     return {
       id: row.id,
       organizationId: row.organization_id,
       createdBy: row.created_by,
+      status: row.status,
+      credentialType: Number(row.credential_type),
+      thresholdMinor: row.threshold_minor,
+      requestScope: row.request_scope,
+      tokenHash: row.token_hash,
+      claimKey: row.claim_key,
+      providerId: row.provider_id,
+      validUntil: row.valid_until,
+      createdAt: row.created_at instanceof Date ? row.created_at : new Date(row.created_at),
+      updatedAt: row.created_at instanceof Date ? row.created_at : new Date(row.created_at),
+      revokedAt: null,
+      verifiedAt:
+        row.verified_at === null
+          ? null
+          : row.verified_at instanceof Date
+            ? row.verified_at
+            : new Date(row.verified_at),
+    };
+  }
+
+  private toRecord(row: VerificationRow): VerificationRecord {
+    if (Number(row.credentialType) !== 1) {
+      throw new Error('Unsupported credential type in database.');
+    }
+    const providerId = Number(row.providerId);
+    if (!Number.isSafeInteger(providerId)) throw new Error('Invalid provider ID in database.');
+    return {
+      id: row.id,
+      organizationId: row.organizationId,
+      createdBy: row.createdBy,
       status: row.status as VerificationStatus,
       credentialType: CredentialType.MONTHLY_INCOME_BRL,
-      thresholdMinor: BigInt(row.threshold_minor),
-      requestScope: new Uint8Array(row.request_scope),
-      tokenHash: new Uint8Array(row.token_hash),
-      claimKey: row.claim_key ? new Uint8Array(row.claim_key) : null,
+      thresholdMinor: BigInt(row.thresholdMinor),
+      requestScope: new Uint8Array(row.requestScope),
+      tokenHash: new Uint8Array(row.tokenHash),
+      claimKey: row.claimKey ? new Uint8Array(row.claimKey) : null,
       providerId,
-      validUntil: BigInt(row.valid_until),
-      createdAt: row.created_at instanceof Date ? row.created_at : new Date(row.created_at),
+      validUntil: BigInt(row.validUntil),
+      createdAt: row.createdAt,
+      verifiedAt: row.verifiedAt,
     };
   }
 }

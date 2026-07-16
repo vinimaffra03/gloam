@@ -58,18 +58,20 @@ positive validity, the income predicate, and per-request replay. It cannot know
 server wall-clock time, and removing a provider does not erase an already
 recorded public claim.
 
-The product verification API must fail closed by:
+The product verification API fails closed by:
 
 - matching `claimKey`, `thresholdMinor`, `credentialType`, `validUntil`, and
   `providerId` exactly to the intended stored request;
 - rejecting when server time is at or past `validUntil`; and
-- checking current provider/attestation revocation before accepting the claim.
+- requiring the provider to remain registered before accepting the claim.
 
-Sprint 2 implements private request persistence, token hashing, membership
-isolation, expiry, and revocation. Sandbox issuance signs before atomically
-binding `claimKey`, so signer failure cannot leave a request stuck and a
-concurrent revoke or conflicting key fails closed. Exact chain-claim comparison
-and the `verified` transition remain Sprint 3 work.
+Private request persistence, token hashing, membership isolation, expiry, and
+revocation are implemented. Sandbox issuance signs before atomically binding
+`claimKey`, so signer failure cannot leave a request stuck and a concurrent
+revoke or conflicting key fails closed. Sprint 3 adds exact API-owned chain
+comparison and an atomic public-result/event/`verified` transition. The MVP does
+not claim attestation-level revocation; request revocation and the public
+provider registry are the supported controls.
 
 ## Trust And Limits
 
@@ -89,7 +91,8 @@ The existing web `CredentialBackend`, mock/localnet/Lace implementations, Lace
 `localStorage` is not acceptable product custody, and the dev-holder process is
 not a product proving service.
 
-Product `/login` and `/verifier`, local Supabase authentication, private request
-persistence, and request/revocation policy are implemented. `/prove`, holder
-wallet state, chain confirmation, and hosted Supabase are not implemented.
-Preprod and Lace live remain blocked/unverified.
+Product `/login`, `/verifier`, and anonymous `/prove`, local Supabase
+authentication, private request persistence, memory-only holder state, and
+API-owned chain confirmation are implemented and localnet-tested. The dev-only
+localnet prover refuses non-`undeployed` networks. Hosted Supabase, public
+preprod, and Lace live remain blocked/unverified.

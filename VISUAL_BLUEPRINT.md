@@ -108,14 +108,11 @@ flowchart LR
         Dashboard["/verifier<br/>Request dashboard"]
         NewRequest["/verifier/new<br/>Create threshold request"]
         Detail["/verifier/:id<br/>Status and revocation"]
+        Prove["/prove/:requestId#token=...<br/>Public holder flow"]
         Landing --> Demo
         Demo --> DevRoutes
         Login --> Dashboard --> NewRequest --> Detail
-    end
-
-    subgraph Planned["PLANNED"]
-        Prove["/prove/:requestId#token=...<br/>Public holder flow"]
-        Detail -. "enabled in Sprint 3" .-> Prove
+        Detail -. "one-time link handoff" .-> Prove
     end
 
     Demo -. "demonstrates the buyer story" .-> Dashboard
@@ -482,13 +479,13 @@ flowchart LR
 | API | NestJS 11 modular monolith | `apps/api` | **CURRENT** |
 | Domain | TypeScript 5.9 + Zod strict schemas | `packages/domain` | **CURRENT** |
 | ZK contract | Compact / Midnight | `packages/contract` | **CURRENT** |
-| Wallet path | Lace injected provider through `window.midnight` | Product holder flow | **PLANNED** |
+| Wallet path | Injected Midnight provider discovery through `window.midnight` | Product holder flow | **CURRENT** adapter, public validation blocked |
 | Auth | Supabase Auth, email magic link, public signup disabled | API/web | **CURRENT**, local pilot |
 | Persistence | Supabase Postgres, server-only private schema access | API infrastructure | **CURRENT**, local pilot |
-| Chain read | `GloamReadClient` behind API port | API infrastructure | Partly **CURRENT**, product adapter **PLANNED** |
+| Chain read | `GloamReadClient` behind `PublicClaimReader` | API infrastructure | **CURRENT**, localnet verified |
 | Unit/integration tests | Vitest | Every owner | **CURRENT** |
 | Static boundaries | ESLint restrictions | Root | **CURRENT** |
-| Browser QA | Playwright magic-link and verifier journey | Web | **CURRENT** for Sprint 2 |
+| Browser QA | Playwright verifier + anonymous holder journey | Web | **CURRENT** through Sprint 3 |
 | Local chain | Midnight localnet in Docker | Harness | **CURRENT**, green 2026-07-16 |
 | Public network | Midnight preprod + Lace | Release gate | **BLOCKED** |
 
@@ -501,7 +498,7 @@ flowchart LR
         IssuerKey["GET /issuer/public-key"]
     end
 
-    subgraph ProductAPI["CURRENT Sprint 2 product API"]
+    subgraph ProductAPI["CURRENT product API"]
         Me["GET /v1/me"]
         CreateReq["POST /v1/verification-requests"]
         ListReq["GET /v1/verification-requests"]
@@ -509,9 +506,8 @@ flowchart LR
         RevokeReq["POST /v1/verification-requests/:id/revoke"]
         PublicReq["GET /v1/public/verification-requests/:id"]
         SandboxAtt["POST .../:id/sandbox-attestation"]
+        CompleteReq["POST .../:id/complete<br/>API-owned chain read"]
     end
-
-    CompleteReq["PLANNED Sprint 3<br/>POST .../:id/complete"]
 
     Authenticated["Authenticated verifier"] --> Me
     Authenticated --> CreateReq
@@ -673,7 +669,7 @@ flowchart TB
 flowchart LR
     S1["Sprint 1<br/>Contract + domain<br/>CURRENT / COMPLETE"]
     S2["Sprint 2<br/>API + Postgres + verifier portal<br/>CURRENT / COMPLETE"]
-    S3["Sprint 3<br/>Holder link + wallet + full localnet<br/>PLANNED"]
+    S3["Sprint 3<br/>Holder link + wallet adapter + full localnet<br/>CURRENT / COMPLETE"]
     S4["Sprint 4<br/>Preprod publication gate<br/>BLOCKED by external validation"]
     Post["Post-MVP<br/>Embedded wallet spike,<br/>real issuer, billing, enterprise hardening"]
 
@@ -686,11 +682,11 @@ flowchart LR
 |---|---|---|
 | Contract V1.1 and domain | **CURRENT**, complete | Compiled tests + localnet exact read |
 | Issuer signing service | **CURRENT**, demo boundary | Four-field signing parity tests |
-| Landing, `/demo`, and verifier portal | **CURRENT**, green | 75 web tests + rendered QA |
+| Landing, `/demo`, verifier portal, and `/prove` | **CURRENT**, green | 89 web tests + rendered QA |
 | Organization/auth/request persistence | **CURRENT**, Sprint 2 | Local Supabase migrations + isolation tests |
 | Verifier portal | **CURRENT**, Sprint 2 | Invited operator creates/revokes/reads requests |
-| Holder link and product proof client | **PLANNED**, Sprint 3 | Fragment token + wallet flow E2E |
-| API-owned chain verification | **PLANNED**, Sprint 3 | Browser tampering cannot mark verified |
+| Holder link and product proof client | **CURRENT**, Sprint 3 | Fragment token + real localnet flow E2E |
+| API-owned chain verification | **CURRENT**, Sprint 3 | Exact read + atomic `Verified`; browser payload rejected |
 | Preprod / Lace live | **BLOCKED**, Sprint 4 gate | Public deploy + wallet proof + API read |
 | Embedded wallet | Post-MVP spike | Three-day feasibility report |
 
@@ -699,7 +695,7 @@ flowchart LR
 ```mermaid
 flowchart TD
     Product["One invited proptech operator<br/>creates three synthetic requests"]
-    Holder["Holder opens each link<br/>without an account"]
+    Holder["Holder opens a one-time link<br/>without an account"]
     Privacy["No raw income, documents, signature, or secret;<br/>raw token only in one-time creation response"]
     Proof["Mock and localnet full flow pass"]
     Server["API independently reads and accepts<br/>exact Midnight public claim"]

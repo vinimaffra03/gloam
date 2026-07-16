@@ -76,7 +76,7 @@ describe('Sprint 2 verifier portal guardrails', () => {
     }
   });
 
-  it('shows operational privacy and lifecycle copy without a dead holder share flow', () => {
+  it('shows operational privacy, lifecycle copy and a one-time holder handoff', () => {
     const dashboard = source('app/verifier/page.tsx');
     const detail = source('app/verifier/[id]/page.tsx');
     const create = source('app/verifier/new/page.tsx');
@@ -89,7 +89,12 @@ describe('Sprint 2 verifier portal guardrails', () => {
     expect(detail).toContain('REDACTED');
     expect(detail).toContain('NOT COLLECTED');
     expect(revokeForm).toContain('Revoke request');
-    expect(detail).not.toMatch(/share request|copy holder|\/prove\//i);
+    expect(createForm).toContain('holderUrl');
+    expect(createForm).toContain('Copy holder link');
+    expect(createForm).toContain('cannot be recovered');
+    expect(createForm).not.toMatch(/localStorage|sessionStorage|cookie|redirect\(/i);
+    expect(detail).toContain('Verified at');
+    expect(detail).toContain('Claim key');
   });
 
   it('provides accessible loading, errors, confirmations and live action status', () => {
