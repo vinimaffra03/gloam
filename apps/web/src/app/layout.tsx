@@ -4,7 +4,7 @@ import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
   title: 'Gloam - private proof-of-income',
-  description: 'Private proof-of-income for rental and credit eligibility, built on Midnight.',
+  description: 'Private proof-of-income for rental eligibility, built on Midnight.',
   icons: {
     icon: '/favicon.svg',
   },

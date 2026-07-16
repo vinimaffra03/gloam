@@ -363,7 +363,9 @@ async function runDeploy(ctx, address) {
 
   const privateStateId = 'gloamCredentialPrivateState';
   const initialPrivateState = {
-    accruedIncome: 0n,
+    incomeMinor: 0n,
+    credentialType: 1n,
+    validUntil: 1n,
     attestationSignature: { announcement: { x: 0n, y: 0n }, response: 0n },
     attestationProviderId: 0n,
     userSecretKey: adminSecret,

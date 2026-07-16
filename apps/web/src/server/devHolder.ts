@@ -5,20 +5,28 @@
 // this module plays the "holder machine" role on THIS machine: it keeps the
 // holder secret + issuer attestation in local files under ~/.midnight/, spawns
 // the proof through the LOCAL proof server, and never sends witness data to the
-// issuer API (which only ever sees what it signs: income + key hash, by design).
+// issuer API (which only sees the request-scoped fields that it signs).
 //
 // Guard: refuses to run unless the configured network is 'undeployed' (localnet).
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { spawn } from 'node:child_process';
 import {
   GloamReadClient,
-  deriveHolderIdentity,
+  deriveClaimIdentity,
   hexToBytes32,
+  type GloamPublicIncomeClaim,
   type GloamNetwork,
 } from '@gloam/contract';
+import { attestationResponseSchema } from '@gloam/domain';
+import {
+  DEMO_CREDENTIAL_TYPE,
+  DEMO_CREDENTIAL_TYPE_CODE,
+  DEMO_PROVIDER_ID,
+  createDemoValidUntil,
+} from '@/lib/demoContract';
 
 interface ChainConfig {
   network: GloamNetwork;
@@ -31,7 +39,11 @@ interface ChainConfig {
 }
 
 interface StoredAttestation {
-  income: string;
+  incomeMinor: string;
+  requestScope: string;
+  claimKey: string;
+  credentialType: typeof DEMO_CREDENTIAL_TYPE;
+  validUntil: string;
   providerId: number;
   annX: string;
   annY: string;
@@ -217,45 +229,53 @@ function holderSecret(config: ChainConfig, holderRef: string): Uint8Array {
   return hexToBytes32(digest);
 }
 
-function storeKey(holderRef: string, pin: number): string {
-  return `${normalizeRef(holderRef)}#${pin}`;
+function storeKey(holderRef: string): string {
+  return normalizeRef(holderRef);
 }
 
-export function holderIdentityFor(holderRef: string, pin: number) {
-  const config = chainConfig();
-  if (!config) throw new Error('dev-holder disabled: localnet config not found');
-  return deriveHolderIdentity(holderSecret(config, holderRef), BigInt(pin));
-}
-
-export async function devAttest(holderRef: string, pin: number, income: bigint): Promise<void> {
+export async function devAttest(holderRef: string, incomeMinor: bigint): Promise<{ claimKey: string }> {
   const config = chainConfig();
   if (!config) throw new Error('dev-holder disabled: localnet config not found');
 
-  const identity = holderIdentityFor(holderRef, pin);
+  const requestScope = new Uint8Array(randomBytes(32));
+  const identity = deriveClaimIdentity(holderSecret(config, holderRef), requestScope);
+  const validUntil = createDemoValidUntil();
   const res = await fetch(`${config.issuerApiUrl}/attest`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      income: income.toString(),
-      holderKeyHash: identity.keyHash.toString(),
-      providerId: 1,
+      incomeMinor: incomeMinor.toString(),
+      claimKey: identity.claimKeyHex,
+      credentialType: DEMO_CREDENTIAL_TYPE,
+      validUntil: validUntil.toString(),
+      providerId: DEMO_PROVIDER_ID,
     }),
   });
   if (!res.ok) throw new Error(`issuer API /attest failed: ${res.status} ${await res.text()}`);
-  const attestation = (await res.json()) as {
-    providerId: number;
-    signature: { announcement: { x: string; y: string }; response: string };
-  };
+  const attestation = attestationResponseSchema.parse(await res.json());
+  if (
+    attestation.incomeMinor !== incomeMinor.toString()
+    || attestation.claimKey !== identity.claimKeyHex
+    || attestation.credentialType !== DEMO_CREDENTIAL_TYPE
+    || attestation.validUntil !== validUntil.toString()
+  ) {
+    throw new Error('Issuer API returned attestation metadata that does not match the request.');
+  }
 
   const store = loadStore();
-  store[storeKey(holderRef, pin)] = {
-    income: income.toString(),
+  store[storeKey(holderRef)] = {
+    incomeMinor: attestation.incomeMinor,
+    requestScope: Array.from(requestScope, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+    claimKey: attestation.claimKey,
+    credentialType: attestation.credentialType,
+    validUntil: attestation.validUntil,
     providerId: attestation.providerId,
     annX: attestation.signature.announcement.x,
     annY: attestation.signature.announcement.y,
     response: attestation.signature.response,
   };
   saveStore(store);
+  return { claimKey: identity.claimKeyHex };
 }
 
 function contractDir(): string {
@@ -269,22 +289,26 @@ function contractDir(): string {
 }
 
 export interface DevProveResult {
-  holderKey: string;
+  claimKey: string;
 }
 
-export async function devProve(holderRef: string, pin: number, threshold: bigint): Promise<DevProveResult> {
+export async function devProve(holderRef: string, thresholdMinor: bigint): Promise<DevProveResult> {
   const config = chainConfig();
   if (!config) throw new Error('dev-holder disabled: localnet config not found');
 
   const store = loadStore();
-  const record = store[storeKey(holderRef, pin)];
-  if (!record) {
+  const record = store[storeKey(holderRef)];
+  if (!record?.requestScope || !record.claimKey || !record.incomeMinor || !record.validUntil) {
     throw new DevHolderError('NO_ATTESTATION', 'NO_ATTESTATION');
   }
 
   const secret = holderSecret(config, holderRef);
   const secretHex = Array.from(secret, (b) => b.toString(16).padStart(2, '0')).join('');
-  const identity = holderIdentityFor(holderRef, pin);
+  const requestScope = hexToBytes32(record.requestScope);
+  const identity = deriveClaimIdentity(secret, requestScope);
+  if (identity.claimKeyHex !== record.claimKey) {
+    throw new DevHolderError('NO_ATTESTATION', 'Stored request claim does not match this holder.');
+  }
 
   const args = [
     '-y', 'midnight-wallet-cli@latest',
@@ -294,7 +318,10 @@ export async function devProve(holderRef: string, pin: number, threshold: bigint
     '--network', config.network,
     '--address', config.contractAddress,
     '--circuit', 'proveIncomeAtLeast',
-    '--args', JSON.stringify({ secretPin: `${pin}n`, threshold: `${threshold}n` }),
+    '--args', JSON.stringify({
+      requestScope: Array.from(requestScope),
+      thresholdMinor: `${thresholdMinor}n`,
+    }),
     '--json',
   ];
   // Invoke npx-cli.js through the node binary directly (no shell): with
@@ -304,7 +331,9 @@ export async function devProve(holderRef: string, pin: number, threshold: bigint
   const prefix = existsSync(npxCli) ? [npxCli] : [];
   const { output, status } = await runMidnightCli(command, [...prefix, ...args], {
     GLOAM_USER_SECRET_HEX: secretHex,
-    GLOAM_ATTESTED_INCOME: record.income,
+    GLOAM_ATTESTED_INCOME_MINOR: record.incomeMinor,
+    GLOAM_ATTESTATION_CREDENTIAL_TYPE: DEMO_CREDENTIAL_TYPE_CODE.toString(),
+    GLOAM_ATTESTATION_VALID_UNTIL: record.validUntil,
     GLOAM_ATTESTATION_PROVIDER_ID: String(record.providerId),
     GLOAM_ATTESTATION_ANN_X: record.annX,
     GLOAM_ATTESTATION_ANN_Y: record.annY,
@@ -314,7 +343,7 @@ export async function devProve(holderRef: string, pin: number, threshold: bigint
     if (/Income below requested threshold|failed assert/i.test(output)) {
       throw new DevHolderError('BELOW_THRESHOLD', 'BELOW_THRESHOLD', output);
     }
-    if (/already issued/i.test(output)) {
+    if (/already issued|already proven|already exists|Claim already/i.test(output)) {
       throw new DevHolderError('PROOF_REPLAY', 'PROOF_REPLAY', output);
     }
     if (/docker|dockerDesktopLinuxEngine|ECONNREFUSED|TLS|indexer|proof server|daemon|connect/i.test(output)) {
@@ -330,10 +359,10 @@ export async function devProve(holderRef: string, pin: number, threshold: bigint
       output,
     );
   }
-  return { holderKey: identity.publicKeyHex };
+  return { claimKey: identity.claimKeyHex };
 }
 
-export async function devVerify(holderKeyHex: string): Promise<bigint | null> {
+export async function devVerify(claimKeyHex: string): Promise<GloamPublicIncomeClaim | null> {
   const config = chainConfig();
   if (!config) throw new Error('dev-holder disabled: localnet config not found');
   const client = new GloamReadClient({
@@ -341,5 +370,5 @@ export async function devVerify(holderKeyHex: string): Promise<bigint | null> {
     indexerWsUri: config.indexerWsUri,
     network: config.network,
   });
-  return client.readProvenThreshold(config.contractAddress, holderKeyHex);
+  return client.readClaim(config.contractAddress, claimKeyHex);
 }

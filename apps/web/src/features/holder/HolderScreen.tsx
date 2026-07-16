@@ -3,18 +3,18 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useCredentialBackend, useMockCredentialBackend } from '@/lib/CredentialBackendContext';
 import { friendlyErrorMessage } from '@/lib/friendlyErrors';
-import { parseAmount, parsePin, formatAmount } from '@/lib/format';
+import { parseAmount, formatAmount } from '@/lib/format';
 import { BelowThresholdError, NoAttestationError, ProofReplayError } from '@gloam/domain';
 
 type Status =
   | { kind: 'idle' }
   | { kind: 'loading' }
-  | { kind: 'proved'; threshold: bigint; holderKey: string }
+  | { kind: 'proved'; threshold: bigint; claimKey: string }
   | { kind: 'rejected'; message: string }
   | { kind: 'error'; message: string };
 
 interface HolderScreenProps {
-  onProofGenerated?: (holderKey: string) => void;
+  onProofGenerated?: (claimKey: string) => void;
 }
 
 export function HolderScreen({ onProofGenerated }: HolderScreenProps) {
@@ -24,7 +24,6 @@ export function HolderScreen({ onProofGenerated }: HolderScreenProps) {
 
   const [holderRef, setHolderRef] = useState('Ana Souza');
   const [threshold, setThreshold] = useState('6000');
-  const [pin, setPin] = useState('4321');
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const [flowMsg, setFlowMsg] = useState<string | undefined>(undefined);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -37,33 +36,32 @@ export function HolderScreen({ onProofGenerated }: HolderScreenProps) {
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     const t = parseAmount(threshold);
-    const p = parsePin(pin);
-    if (!holderRef.trim() || t === null || t <= 0n || p === null) {
-      setStatus({ kind: 'error', message: 'Fill holder, threshold (> 0), and PIN.' });
+    if (!holderRef.trim() || t === null || t <= 0n) {
+      setStatus({ kind: 'error', message: 'Fill holder and threshold (> 0).' });
       return;
     }
     setStatus({ kind: 'loading' });
     setCopyStatus('idle');
     try {
-      const result = await backend.proveAtLeast(holderRef, p, t);
-      setStatus({ kind: 'proved', threshold: t, holderKey: result.holderKey });
-      onProofGenerated?.(result.holderKey);
+      const result = await backend.proveAtLeast(holderRef, t);
+      setStatus({ kind: 'proved', threshold: t, claimKey: result.claimKey });
+      onProofGenerated?.(result.claimKey);
     } catch (err) {
       if (err instanceof BelowThresholdError) {
         setStatus({ kind: 'rejected', message: 'The signed income does not meet this threshold. No raw value was revealed.' });
       } else if (err instanceof NoAttestationError) {
-        setStatus({ kind: 'rejected', message: 'No attestation for this holder/PIN. Ask the issuer to sign income first.' });
+        setStatus({ kind: 'rejected', message: 'No request attestation for this holder. Ask the issuer to sign income first.' });
       } else if (err instanceof ProofReplayError) {
-        setStatus({ kind: 'rejected', message: 'This exact holder/threshold proof was already issued.' });
+        setStatus({ kind: 'rejected', message: 'This request claim was already proven. Issue a fresh attestation for a new request.' });
       } else {
         setStatus({ kind: 'error', message: friendlyErrorMessage(err, 'Failed to generate proof.') });
       }
     }
   }
 
-  async function copyHolderKey(holderKey: string) {
+  async function copyClaimKey(claimKey: string) {
     try {
-      await navigator.clipboard.writeText(holderKey);
+      await navigator.clipboard.writeText(claimKey);
       setCopyStatus('copied');
     } catch {
       setCopyStatus('failed');
@@ -106,17 +104,6 @@ export function HolderScreen({ onProofGenerated }: HolderScreenProps) {
             autoComplete="off"
           />
         </div>
-        <div className="field">
-          <label htmlFor="ho-pin">Holder PIN</label>
-          <input
-            id="ho-pin"
-            className="input"
-            inputMode="numeric"
-            value={pin}
-            onChange={(e) => setPin(e.target.value)}
-            autoComplete="off"
-          />
-        </div>
         <button className="btn" type="submit" disabled={loading}>
           {loading ? (
             <><span className="spinner" /> {flowMsg ?? 'Generating ZK proof'}</>
@@ -136,24 +123,24 @@ export function HolderScreen({ onProofGenerated }: HolderScreenProps) {
           <div className="result-title wow"><span className="status-mark ok">&#10003;</span> Proof generated</div>
           <div className="result-body">
             Proved: <strong>income &gt;= {formatAmount(status.threshold)}</strong>. Ana's exact income stayed private;
-            the verifier only sees this threshold.
+            the verifier sees this threshold and request metadata, not the raw income.
           </div>
-          <div className="holder-key">
-            <span className="k">Public holder key for verifier lookup</span>
+          <div className="claim-key">
+            <span className="k">Public request claim key for verifier lookup</span>
             <div className="key-copy-row">
-              <code className="key-code">{status.holderKey}</code>
+              <code className="key-code">{status.claimKey}</code>
               <button
                 className="copy-key"
                 type="button"
-                aria-label="Copy public holder key"
-                onClick={() => { void copyHolderKey(status.holderKey); }}
+                aria-label="Copy public claim key"
+                onClick={() => { void copyClaimKey(status.claimKey); }}
               >
                 Copy
               </button>
             </div>
             {copyStatus !== 'idle' && (
               <span className="copy-feedback" role="status" aria-live="polite">
-                {copyStatus === 'copied' ? 'Public holder key copied.' : 'Could not copy public holder key.'}
+                {copyStatus === 'copied' ? 'Public claim key copied.' : 'Could not copy public claim key.'}
               </span>
             )}
           </div>
@@ -174,7 +161,7 @@ export function HolderScreen({ onProofGenerated }: HolderScreenProps) {
 
       <div className="privacy-note">
         <span className="note-label">ZK</span>
-        <span>The proof reveals only income &gt;= threshold. Raw income never appears in the verifier surface.</span>
+        <span>The proof discloses income &gt;= threshold and request metadata. Raw income never appears in the verifier surface.</span>
       </div>
     </section>
   );

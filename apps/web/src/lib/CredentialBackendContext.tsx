@@ -9,7 +9,7 @@ import { LaceCredentialBackend } from './laceBackend';
 const CredentialBackendContext = createContext<CredentialBackend | null>(null);
 
 interface ProviderProps {
-  /** Explicit backend override; otherwise chosen by NEXT_PUBLIC_GLOAM_MODE. */
+  /** Explicit /demo-only override; otherwise chosen by NEXT_PUBLIC_GLOAM_MODE. */
   backend?: CredentialBackend;
   children: ReactNode;
 }

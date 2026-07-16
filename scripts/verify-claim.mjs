@@ -1,29 +1,25 @@
 #!/usr/bin/env node
-// Gloam verifier CLI — reads the PUBLIC proven threshold for a holder key from
-// the on-chain ledger via the indexer (typed client). Wallet-free; sees only
-// what any verifier can see: the highest proven threshold, never the value.
+// Wallet-free verifier CLI for one request-scoped public income claim.
 //
 // Usage:
-//   node scripts/verify-claim.mjs                 # derives demo holder (secret file + PIN 4321)
-//   node scripts/verify-claim.mjs <holderKeyHex>  # verifies an arbitrary holder key
+//   node scripts/verify-claim.mjs <claimKeyHex>
+//   GLOAM_REQUEST_SCOPE_HEX=<scope> node scripts/verify-claim.mjs
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const root = join(__dirname, '..');
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const contractDir = join(root, 'packages', 'contract');
 const contractRequire = createRequire(join(contractDir, 'package.json'));
 
-// Node 22 ships global WebSocket; provide ws as fallback for indexer subscriptions.
 if (typeof globalThis.WebSocket === 'undefined') {
   const { WebSocket } = await import(pathToFileURL(contractRequire.resolve('ws')).href);
   globalThis.WebSocket = WebSocket;
 }
 
-const { GloamReadClient, deriveHolderIdentity, hexToBytes32, bytesToHex } = await import(
+const { GloamReadClient, deriveClaimIdentity, hexToBytes32 } = await import(
   pathToFileURL(join(contractDir, 'dist', 'client.js')).href
 );
 
@@ -33,51 +29,66 @@ function parseDotEnv(path) {
   for (const rawLine of readFileSync(path, 'utf8').split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
-    const idx = line.indexOf('=');
-    if (idx === -1) continue;
-    entries[line.slice(0, idx)] = line.slice(idx + 1);
+    const index = line.indexOf('=');
+    if (index !== -1) entries[line.slice(0, index)] = line.slice(index + 1);
   }
   return entries;
 }
 
-const env = parseDotEnv(join(root, '.env.local'));
+const env = { ...parseDotEnv(join(root, '.env.local')), ...process.env };
 const contractAddress = env.MIDNIGHT_CONTRACT_ADDRESS;
 if (!contractAddress) throw new Error('MIDNIGHT_CONTRACT_ADDRESS missing in .env.local');
 
-const wsUri = env.MIDNIGHT_INDEXER_WS_URL ?? 'ws://localhost:8088/api/v4/graphql/ws';
-const httpUri = wsUri.replace(/^ws/, 'http').replace(/\/ws$/, '');
+const indexerWsUri = env.MIDNIGHT_INDEXER_WS_URL ?? 'ws://localhost:8088/api/v4/graphql/ws';
+const indexerUri = indexerWsUri.replace(/^ws/, 'http').replace(/\/ws$/, '');
 const network = env.MIDNIGHT_NETWORK ?? 'undeployed';
 
-let holderKeyHex = process.argv[2];
-if (!holderKeyHex) {
-  // Demo default: derive the localnet demo holder from the local secret file.
-  const secretFile = env.GLOAM_USER_SECRET_FILE ?? join(homedir(), '.midnight', 'gloam-user-secret.hex');
-  const secretHex = readFileSync(secretFile, 'utf8').trim();
-  const secret = hexToBytes32(secretHex);
-  const pin = BigInt(process.env.GLOAM_E2E_PIN ?? '4321');
-  const identity = deriveHolderIdentity(secret, pin);
-  holderKeyHex = identity.publicKeyHex;
-  console.log(`[derived demo holder key] ${holderKeyHex}`);
+let claimKeyHex = process.argv[2];
+if (!claimKeyHex) {
+  const requestScopeHex = env.GLOAM_REQUEST_SCOPE_HEX;
+  if (!requestScopeHex) {
+    throw new Error('Pass <claimKeyHex> or set GLOAM_REQUEST_SCOPE_HEX for an explicit request');
+  }
+
+  const secretFile =
+    env.GLOAM_USER_SECRET_FILE ?? join(homedir(), '.midnight', 'gloam-user-secret.hex');
+  const userSecret = hexToBytes32(readFileSync(secretFile, 'utf8').trim());
+  claimKeyHex = deriveClaimIdentity(userSecret, hexToBytes32(requestScopeHex)).claimKeyHex;
+  console.error(`[derived request claim key] ${claimKeyHex}`);
 }
 
-const client = new GloamReadClient({ indexerUri: httpUri, indexerWsUri: wsUri, network });
+const client = new GloamReadClient({ indexerUri, indexerWsUri, network });
 const ledgerState = await client.readLedger(contractAddress);
 if (!ledgerState) {
   console.log(JSON.stringify({ ok: false, error: 'contract not found on indexer' }));
   process.exit(1);
 }
 
-const threshold = await client.readProvenThreshold(contractAddress, holderKeyHex);
-console.log(JSON.stringify({
-  ok: true,
-  network,
-  contract: contractAddress,
-  holderKey: holderKeyHex,
-  provenThreshold: threshold === null ? null : threshold.toString(),
-  ledger: {
-    providers: ledgerState.providers.size().toString(),
-    provenThreshold: ledgerState.provenThreshold.size().toString(),
-    usedNullifiers: ledgerState.usedNullifiers.size().toString(),
-  },
-}, null, 2));
-process.exit(0);
+const claim = await client.readClaim(contractAddress, claimKeyHex);
+console.log(
+  JSON.stringify(
+    {
+      ok: true,
+      network,
+      contract: contractAddress,
+      claimKey: claimKeyHex,
+      claim:
+        claim === null
+          ? null
+          : {
+              thresholdMinor: claim.thresholdMinor.toString(),
+              credentialType:
+                claim.credentialType === 1n ? 'MONTHLY_INCOME_BRL' : `UNKNOWN_${claim.credentialType}`,
+              validUntil: claim.validUntil.toString(),
+              providerId: claim.providerId.toString(),
+            },
+      ledger: {
+        providers: ledgerState.providers.size().toString(),
+        provenClaims: ledgerState.provenClaims.size().toString(),
+        usedNullifiers: ledgerState.usedNullifiers.size().toString(),
+      },
+    },
+    null,
+    2,
+  ),
+);

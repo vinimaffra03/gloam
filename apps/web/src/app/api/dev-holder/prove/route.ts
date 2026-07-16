@@ -10,8 +10,7 @@ export const maxDuration = 300;
 
 const schema = z.object({
   holderRef: z.string().min(1),
-  pin: z.number().int().min(0).max(999999),
-  threshold: z.string().regex(/^\d+$/),
+  thresholdMinor: z.string().regex(/^[1-9]\d*$/),
 });
 
 export async function POST(req: Request): Promise<NextResponse> {
@@ -23,8 +22,8 @@ export async function POST(req: Request): Promise<NextResponse> {
     return NextResponse.json({ error: 'invalid request body' }, { status: 400 });
   }
   try {
-    const result = await devProve(parsed.data.holderRef, parsed.data.pin, BigInt(parsed.data.threshold));
-    return NextResponse.json({ ok: true, holderKey: result.holderKey });
+    const result = await devProve(parsed.data.holderRef, BigInt(parsed.data.thresholdMinor));
+    return NextResponse.json({ ok: true, claimKey: result.claimKey });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'prove failed';
     const code = err instanceof DevHolderError ? err.code : null;

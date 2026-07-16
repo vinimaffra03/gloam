@@ -1,0 +1,74 @@
+import {
+  CredentialType,
+  attestationResponseSchema,
+  issuerPublicKeySchema,
+  type IssueAttestationRequest,
+} from '@gloam/domain';
+import { describe, expect, it, vi } from 'vitest';
+import type { IssueAttestationUseCase } from '../modules/credentials/application/use-cases/issue-attestation.use-case.js';
+import type { GetIssuerPublicKeyUseCase } from '../modules/credentials/application/use-cases/get-issuer-public-key.use-case.js';
+import { CredentialsController } from '../modules/credentials/presentation/http/credentials.controller.js';
+
+const CLAIM_KEY = '44'.repeat(32);
+
+describe('CredentialsController', () => {
+  it('maps attestation decimal strings into application bigints and back at the edge', async () => {
+    const execute = vi.fn(async () => ({
+      providerId: 1,
+      incomeMinor: 850000n,
+      claimKey: CLAIM_KEY,
+      credentialType: CredentialType.MONTHLY_INCOME_BRL,
+      validUntil: 2000000000n,
+      signature: {
+        announcement: { x: 11n, y: 12n },
+        response: 13n,
+      },
+    }));
+    const controller = new CredentialsController(
+      { execute } as unknown as IssueAttestationUseCase,
+      { execute: vi.fn() } as unknown as GetIssuerPublicKeyUseCase,
+    );
+    const request: IssueAttestationRequest = {
+      incomeMinor: '850000',
+      claimKey: CLAIM_KEY,
+      credentialType: CredentialType.MONTHLY_INCOME_BRL,
+      validUntil: '2000000000',
+      providerId: 1,
+    };
+
+    const response = await controller.attest(request);
+
+    expect(execute).toHaveBeenCalledWith({
+      incomeMinor: 850000n,
+      claimKey: CLAIM_KEY,
+      credentialType: CredentialType.MONTHLY_INCOME_BRL,
+      validUntil: 2000000000n,
+      providerId: 1,
+    });
+    expect(response).toEqual({
+      providerId: 1,
+      incomeMinor: '850000',
+      claimKey: CLAIM_KEY,
+      credentialType: CredentialType.MONTHLY_INCOME_BRL,
+      validUntil: '2000000000',
+      signature: {
+        announcement: { x: '11', y: '12' },
+        response: '13',
+      },
+    });
+    expect(attestationResponseSchema.parse(response)).toEqual(response);
+  });
+
+  it('maps the public-key query result to decimal strings', async () => {
+    const execute = vi.fn(async () => ({ providerId: 1, pk: { x: 10n, y: 20n } }));
+    const controller = new CredentialsController(
+      { execute: vi.fn() } as unknown as IssueAttestationUseCase,
+      { execute } as unknown as GetIssuerPublicKeyUseCase,
+    );
+
+    const response = await controller.publicKey();
+
+    expect(response).toEqual({ providerId: 1, pk: { x: '10', y: '20' } });
+    expect(issuerPublicKeySchema.parse(response)).toEqual(response);
+  });
+});

@@ -1,16 +1,18 @@
-// MidnightCredentialBackend — the REAL chain-backed implementation of the seam.
-//
-// Localnet dev-holder mode: this class calls same-origin /api/dev-holder routes,
-// which run on the demo machine (the holder's own machine). The real ZK proof is
-// produced through the LOCAL proof server; witness data never reaches the issuer.
-// The Lace/DApp-connector mode (proof fully in-browser for hosted deployments)
-// plugs into this same seam next — no screen changes.
+// DEMO-ONLY localnet adapter. The same-origin dev-holder routes run only on the
+// holder's local demo machine and are not a product persistence or wallet API.
 import {
   BelowThresholdError,
   NoAttestationError,
   ProofReplayError,
+  publicIncomeClaimSchema,
 } from '@gloam/domain';
-import type { CredentialBackend, ProveResult } from './backend';
+import type {
+  AttestResult,
+  CredentialBackend,
+  DemoPublicIncomeClaim,
+  ProveResult,
+} from './backend';
+import { majorToMinorUnits, minorToMajorUnits, normalizeClaimKey } from './demoContract';
 
 interface ErrorBody {
   error?: string;
@@ -23,11 +25,11 @@ async function readBody<T>(res: Response): Promise<T> {
   try {
     body = JSON.parse(text);
   } catch {
-    // fall through with raw text
+    // The capped public error below is safer than returning arbitrary response text.
   }
   if (!res.ok) {
-    const err = (body ?? {}) as ErrorBody;
-    switch (err.code) {
+    const error = (body ?? {}) as ErrorBody;
+    switch (error.code) {
       case 'NO_ATTESTATION':
         throw new NoAttestationError();
       case 'BELOW_THRESHOLD':
@@ -35,37 +37,54 @@ async function readBody<T>(res: Response): Promise<T> {
       case 'PROOF_REPLAY':
         throw new ProofReplayError();
       default:
-        throw new Error(err.error ?? `request failed (${res.status})`);
+        throw new Error(error.error ?? `request failed (${res.status})`);
     }
   }
   return body as T;
 }
 
 export class MidnightCredentialBackend implements CredentialBackend {
+  readonly demoOnly = true as const;
   readonly modeLabel = 'localnet · on-chain';
 
-  async attest(holderRef: string, pin: number, value: bigint): Promise<void> {
-    const res = await fetch('/api/dev-holder/attest', {
+  async attest(holderRef: string, incomeMajor: bigint): Promise<AttestResult> {
+    const response = await fetch('/api/dev-holder/attest', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ holderRef, pin, income: value.toString() }),
+      body: JSON.stringify({
+        holderRef,
+        incomeMinor: majorToMinorUnits(incomeMajor).toString(),
+      }),
     });
-    await readBody(res);
+    const body = await readBody<{ claimKey: string }>(response);
+    return { claimKey: normalizeClaimKey(body.claimKey) };
   }
 
-  async proveAtLeast(holderRef: string, pin: number, threshold: bigint): Promise<ProveResult> {
-    const res = await fetch('/api/dev-holder/prove', {
+  async proveAtLeast(holderRef: string, thresholdMajor: bigint): Promise<ProveResult> {
+    const response = await fetch('/api/dev-holder/prove', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ holderRef, pin, threshold: threshold.toString() }),
+      body: JSON.stringify({
+        holderRef,
+        thresholdMinor: majorToMinorUnits(thresholdMajor).toString(),
+      }),
     });
-    const body = await readBody<{ holderKey: string }>(res);
-    return { holderKey: body.holderKey };
+    const body = await readBody<{ claimKey: string }>(response);
+    return { claimKey: normalizeClaimKey(body.claimKey) };
   }
 
-  async getProvenThreshold(holderKeyHex: string): Promise<bigint | null> {
-    const res = await fetch(`/api/dev-holder/verify?key=${encodeURIComponent(holderKeyHex.trim())}`);
-    const body = await readBody<{ threshold: string | null }>(res);
-    return body.threshold === null ? null : BigInt(body.threshold);
+  async getProvenClaim(claimKey: string): Promise<DemoPublicIncomeClaim | null> {
+    const normalized = normalizeClaimKey(claimKey);
+    const response = await fetch(`/api/dev-holder/verify?claimKey=${normalized}`);
+    const body = await readBody<{ claim: unknown | null }>(response);
+    if (body.claim === null) return null;
+    const claim = publicIncomeClaimSchema.parse(body.claim);
+    return {
+      claimKey: claim.claimKey,
+      thresholdMajor: minorToMajorUnits(BigInt(claim.thresholdMinor)),
+      credentialType: claim.credentialType,
+      validUntil: BigInt(claim.validUntil),
+      providerId: claim.providerId,
+    };
   }
 }

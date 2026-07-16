@@ -1,49 +1,83 @@
 import { z } from 'zod';
+import { CredentialType } from '../value-objects/CredentialType.js';
 
 /**
- * Wire contracts shared by apps/api (Nest) and apps/web (Next). bigints /
- * Field elements travel as decimal strings (they exceed Number.MAX_SAFE_INTEGER).
- * These schemas are the single source of truth for request/response validation.
+ * Shared wire contracts. Bigints and Compact fields travel as decimal strings
+ * because they can exceed Number.MAX_SAFE_INTEGER.
  */
-
 const decimalBigintString = z
   .string()
   .regex(/^\d+$/, 'must be a non-negative decimal integer string');
 
-export const jubjubPointSchema = z.object({
-  x: decimalBigintString,
-  y: decimalBigintString,
-});
+const UINT64_MAX = (1n << 64n) - 1n;
+const uint64DecimalString = decimalBigintString
+  .max(20, 'must fit in Uint<64>')
+  .refine((value) => BigInt(value) <= UINT64_MAX, 'must fit in Uint<64>');
+
+const hex32String = z
+  .string()
+  .regex(/^(?:0x)?[0-9a-fA-F]{64}$/, 'must be exactly 32 bytes encoded as hex')
+  .transform((value) => value.toLowerCase().replace(/^0x/, ''));
+
+export const credentialTypeSchema = z.literal(CredentialType.MONTHLY_INCOME_BRL);
+
+export const jubjubPointSchema = z
+  .object({
+    x: decimalBigintString,
+    y: decimalBigintString,
+  })
+  .strict();
 export type JubjubPointDTO = z.infer<typeof jubjubPointSchema>;
 
-// POST /attest — issuer signs [income, holderKeyHash].
-export const issueAttestationRequestSchema = z.object({
-  income: decimalBigintString,
-  holderKeyHash: decimalBigintString,
-  providerId: z.number().int().min(0).max(65535).optional(),
-});
+// POST /attest - issuer signs income + request-scoped metadata.
+export const issueAttestationRequestSchema = z
+  .object({
+    incomeMinor: uint64DecimalString,
+    claimKey: hex32String,
+    credentialType: credentialTypeSchema,
+    validUntil: uint64DecimalString,
+    providerId: z.number().int().min(0).max(65535).optional(),
+  })
+  .strict();
 export type IssueAttestationRequest = z.infer<typeof issueAttestationRequestSchema>;
 
-export const attestationResponseSchema = z.object({
-  providerId: z.number().int(),
-  signature: z.object({
-    announcement: jubjubPointSchema,
-    response: decimalBigintString,
-  }),
-});
+export const attestationResponseSchema = z
+  .object({
+    providerId: z.number().int().min(0).max(65535),
+    incomeMinor: uint64DecimalString,
+    claimKey: hex32String,
+    credentialType: credentialTypeSchema,
+    validUntil: uint64DecimalString,
+    signature: z
+      .object({
+        announcement: jubjubPointSchema,
+        response: decimalBigintString,
+      })
+      .strict(),
+  })
+  .strict();
 export type AttestationResponse = z.infer<typeof attestationResponseSchema>;
 
 // GET /issuer/public-key
-export const issuerPublicKeySchema = z.object({
-  providerId: z.number().int(),
-  pk: jubjubPointSchema,
-});
+export const issuerPublicKeySchema = z
+  .object({
+    providerId: z.number().int().min(0).max(65535),
+    pk: jubjubPointSchema,
+  })
+  .strict();
 export type IssuerPublicKeyDTO = z.infer<typeof issuerPublicKeySchema>;
 
-// Verifier-facing view of a proven claim (threshold only; never the value).
-export const provenClaimViewSchema = z.object({
-  holderRef: z.string(),
-  credentialType: z.number().int(),
-  threshold: decimalBigintString.nullable(),
-});
-export type ProvenClaimView = z.infer<typeof provenClaimViewSchema>;
+// Verifier-facing claim. Strictness makes accidental private fields fail closed.
+export const publicIncomeClaimSchema = z
+  .object({
+    claimKey: hex32String,
+    thresholdMinor: uint64DecimalString,
+    credentialType: credentialTypeSchema,
+    validUntil: uint64DecimalString,
+    providerId: z.number().int().min(0).max(65535),
+  })
+  .strict();
+export type PublicIncomeClaim = z.infer<typeof publicIncomeClaimSchema>;
+
+export const provenClaimViewSchema = publicIncomeClaimSchema;
+export type ProvenClaimView = PublicIncomeClaim;

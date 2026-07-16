@@ -1,27 +1,21 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { homedir } from 'node:os';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
-import { pureCircuits } from '../packages/contract/src/managed/credential/contract/index.js';
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const root = join(__dirname, '..');
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const contractDir = join(root, 'packages', 'contract');
 const apiMain = join(root, 'apps', 'api', 'dist', 'main.js');
 const envFile = join(root, '.env.local');
 const defaultSecretFile = join(homedir(), '.midnight', 'gloam-user-secret.hex');
-const contractRequire = createRequire(join(contractDir, 'package.json'));
-const { CompactTypeBytes, transientHash } = await import(
-  pathToFileURL(contractRequire.resolve('@midnight-ntwrk/compact-runtime')).href
-);
-const bytes32Type = new CompactTypeBytes(32);
-const capOutput = (text, max = 1600) => {
+
+function capOutput(text, max = 1600) {
   const value = (text ?? '').trim();
   return value.length > max ? `${value.slice(0, max)}\n... output truncated ...` : value;
-};
+}
 
 function parseDotEnv(path) {
   if (!existsSync(path)) return {};
@@ -29,9 +23,8 @@ function parseDotEnv(path) {
   for (const rawLine of readFileSync(path, 'utf8').split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
-    const idx = line.indexOf('=');
-    if (idx === -1) continue;
-    entries[line.slice(0, idx)] = line.slice(idx + 1);
+    const index = line.indexOf('=');
+    if (index !== -1) entries[line.slice(0, index)] = line.slice(index + 1);
   }
   return entries;
 }
@@ -41,21 +34,22 @@ function must(value, name) {
   return value;
 }
 
-function hexToBytes(hex) {
-  if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
-    throw new Error('GLOAM user secret must be 32 bytes encoded as 64 hex characters');
+function hexToBytes32(hex) {
+  const clean = hex.trim().replace(/^0x/, '');
+  if (!/^[0-9a-fA-F]{64}$/.test(clean)) {
+    throw new Error('Expected exactly 32 bytes encoded as 64 hex characters');
   }
-  return Uint8Array.from(Buffer.from(hex, 'hex'));
+  return Uint8Array.from(Buffer.from(clean, 'hex'));
 }
 
 async function waitForHealth(baseUrl) {
-  const deadline = Date.now() + 15000;
+  const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
     try {
-      const res = await fetch(`${baseUrl}/health`);
-      if (res.ok) return true;
+      const response = await fetch(`${baseUrl}/health`);
+      if (response.ok) return true;
     } catch {
-      // Keep waiting until the API starts.
+      // Keep waiting until the API starts or the deadline expires.
     }
     await new Promise((resolve) => setTimeout(resolve, 400));
   }
@@ -70,37 +64,40 @@ function npxInvocation() {
 
 function runMidnight(args, env) {
   const { command, prefix } = npxInvocation();
-  const timeoutMs = Number(process.env.GLOAM_PROOF_TIMEOUT_MS ?? '120000');
-  const cp = spawnSync(command, [...prefix, '-y', 'midnight-wallet-cli@latest', ...args], {
+  const configuredTimeout = Number(process.env.GLOAM_PROOF_TIMEOUT_MS ?? '120000');
+  const timeoutMs = Number.isFinite(configuredTimeout) && configuredTimeout > 0 ? configuredTimeout : 120_000;
+  const child = spawnSync(command, [...prefix, '-y', 'midnight-wallet-cli@latest', ...args], {
     cwd: contractDir,
     env: { ...process.env, ...env },
     encoding: 'utf8',
-    timeout: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 120000,
+    timeout: timeoutMs,
     killSignal: 'SIGKILL',
   });
-  if (cp.error) {
-    if (cp.error.code === 'ETIMEDOUT') {
+
+  if (child.error) {
+    if (child.error.code === 'ETIMEDOUT') {
       throw new Error(
         [
-          `midnight-wallet-cli timed out after ${Math.round((Number.isFinite(timeoutMs) ? timeoutMs : 120000) / 1000)}s`,
-          'Localnet proof submission is not healthy yet. Check Docker localnet, indexer, proof server, wallet CLI, and contract deployment.',
-          capOutput(cp.stdout),
-          capOutput(cp.stderr),
-        ].filter(Boolean).join('\n'),
+          `midnight-wallet-cli timed out after ${Math.round(timeoutMs / 1000)}s`,
+          'Check Docker localnet, indexer, proof server, wallet CLI, and the deployed Contract V1.1.',
+          capOutput(child.stdout),
+          capOutput(child.stderr),
+        ]
+          .filter(Boolean)
+          .join('\n'),
       );
     }
-    throw cp.error;
+    throw child.error;
   }
-  if (cp.status !== 0) {
+
+  if (child.status !== 0) {
     throw new Error(
-      [
-        `midnight-wallet-cli exited with ${cp.status}`,
-        capOutput(cp.stdout),
-        capOutput(cp.stderr),
-      ].filter(Boolean).join('\n'),
+      [`midnight-wallet-cli exited with ${child.status}`, capOutput(child.stdout), capOutput(child.stderr)]
+        .filter(Boolean)
+        .join('\n'),
     );
   }
-  return cp.stdout.trim();
+  return child.stdout.trim();
 }
 
 function parseLastJson(output) {
@@ -108,16 +105,18 @@ function parseLastJson(output) {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    if (lines[i].startsWith('{')) return JSON.parse(lines[i]);
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (lines[index].startsWith('{')) return JSON.parse(lines[index]);
   }
-  throw new Error(`No JSON object found in CLI output: ${output}`);
+  throw new Error(`No JSON object found in CLI output: ${capOutput(output)}`);
 }
 
 async function ensureApi(baseUrl, env) {
   if (await waitForHealth(baseUrl)) return null;
   if (!existsSync(apiMain)) {
-    throw new Error('apps/api/dist/main.js not found. Run `corepack pnpm@9.12.3 --filter @gloam/api build` first.');
+    throw new Error(
+      'apps/api/dist/main.js not found. Run `corepack pnpm@9.12.3 --filter @gloam/api build` first.',
+    );
   }
 
   const child = spawn(process.execPath, [apiMain], {
@@ -125,29 +124,27 @@ async function ensureApi(baseUrl, env) {
     env: { ...process.env, ...env },
     stdio: ['ignore', 'ignore', 'ignore'],
   });
-
   if (!(await waitForHealth(baseUrl))) {
     child.kill();
     throw new Error(`Issuer API did not become healthy at ${baseUrl}`);
   }
-
   return child;
 }
 
 async function postJson(url, body) {
-  const res = await fetch(url, {
+  const response = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
-  const text = await res.text();
-  if (!res.ok) throw new Error(`${url} failed with ${res.status}: ${text}`);
+  const text = await response.text();
+  if (!response.ok) throw new Error(`${url} failed with ${response.status}: ${text}`);
   return JSON.parse(text);
 }
 
-function e2eThreshold(income) {
-  const spread = income > 2000n ? income - 1000n : income;
-  return 1000n + (BigInt(Date.now()) % spread);
+function e2eThreshold(incomeMajor) {
+  const spread = incomeMajor > 2_000n ? incomeMajor - 1_000n : incomeMajor;
+  return 1_000n + (BigInt(Date.now()) % spread);
 }
 
 async function main() {
@@ -161,36 +158,38 @@ async function main() {
   const indexerWsUri = localEnv.MIDNIGHT_INDEXER_WS_URL ?? 'ws://127.0.0.1:8088/api/v4/graphql/ws';
   const indexerUri = indexerWsUri.replace(/^ws/, 'http').replace(/\/ws$/, '');
   const secretFile = localEnv.GLOAM_USER_SECRET_FILE ?? defaultSecretFile;
-  const pin = BigInt(process.env.GLOAM_E2E_PIN ?? '4321');
-  const income = BigInt(process.env.GLOAM_E2E_INCOME ?? '8500');
-  const threshold = process.env.GLOAM_E2E_THRESHOLD ? BigInt(process.env.GLOAM_E2E_THRESHOLD) : e2eThreshold(income);
+  const incomeMajor = BigInt(process.env.GLOAM_E2E_INCOME ?? '8500');
+  const thresholdMajor = process.env.GLOAM_E2E_THRESHOLD
+    ? BigInt(process.env.GLOAM_E2E_THRESHOLD)
+    : e2eThreshold(incomeMajor);
+  const incomeMinor = incomeMajor * 100n;
+  const thresholdMinor = thresholdMajor * 100n;
+  const validUntil = BigInt(Math.floor(Date.now() / 1000) + 3_600);
+  const requestScope = process.env.GLOAM_E2E_REQUEST_SCOPE_HEX
+    ? hexToBytes32(process.env.GLOAM_E2E_REQUEST_SCOPE_HEX)
+    : new Uint8Array(randomBytes(32));
 
   const secretHex = readFileSync(secretFile, 'utf8').trim();
-  const userSecret = hexToBytes(secretHex);
-  const holderPublicKey = pureCircuits.deriveUserPublicKey(userSecret, pin);
-  const holderKeyHash = transientHash(bytes32Type, holderPublicKey);
+  const userSecret = hexToBytes32(secretHex);
   const distIndex = join(contractDir, 'dist', 'index.js');
   if (!existsSync(distIndex)) {
-    throw new Error('packages/contract/dist/index.js not found. Run `corepack pnpm@9.12.3 --filter @gloam/contract build` first.');
+    throw new Error(
+      'packages/contract/dist/index.js not found. Run `corepack pnpm@9.12.3 --filter @gloam/contract build` first.',
+    );
   }
-  const { GloamReadClient, bytesToHex } = await import(pathToFileURL(distIndex).href);
-  const holderKeyHex = bytesToHex(holderPublicKey);
+  const { GloamReadClient, deriveClaimIdentity, bytesToHex } = await import(
+    pathToFileURL(distIndex).href
+  );
+  const claimIdentity = deriveClaimIdentity(userSecret, requestScope);
 
-  const apiProcess = await ensureApi(apiUrl, {
-    API_PORT: apiPort,
-    PROVIDER_KEY_FILE: providerKeyFile,
-  });
-
+  const apiProcess = await ensureApi(apiUrl, { API_PORT: apiPort, PROVIDER_KEY_FILE: providerKeyFile });
   try {
     const attestation = await postJson(`${apiUrl}/attest`, {
-      income: income.toString(),
-      holderKeyHash: holderKeyHash.toString(),
+      incomeMinor: incomeMinor.toString(),
+      claimKey: claimIdentity.claimKeyHex,
+      credentialType: 'MONTHLY_INCOME_BRL',
+      validUntil: validUntil.toString(),
       providerId: 1,
-    });
-
-    const argsJson = JSON.stringify({
-      secretPin: `${pin}n`,
-      threshold: `${threshold}n`,
     });
 
     const callOutput = runMidnight(
@@ -208,12 +207,17 @@ async function main() {
         '--circuit',
         'proveIncomeAtLeast',
         '--args',
-        argsJson,
+        JSON.stringify({
+          requestScope: Array.from(requestScope),
+          thresholdMinor: `${thresholdMinor}n`,
+        }),
         '--json',
       ],
       {
         GLOAM_USER_SECRET_HEX: secretHex,
-        GLOAM_ATTESTED_INCOME: income.toString(),
+        GLOAM_ATTESTED_INCOME_MINOR: attestation.incomeMinor,
+        GLOAM_ATTESTATION_CREDENTIAL_TYPE: '1',
+        GLOAM_ATTESTATION_VALID_UNTIL: attestation.validUntil,
         GLOAM_ATTESTATION_PROVIDER_ID: String(attestation.providerId),
         GLOAM_ATTESTATION_ANN_X: attestation.signature.announcement.x,
         GLOAM_ATTESTATION_ANN_Y: attestation.signature.announcement.y,
@@ -239,33 +243,42 @@ async function main() {
     );
 
     const readClient = new GloamReadClient({ indexerUri, indexerWsUri, network });
-    const typedThreshold = await readClient.readProvenThreshold(contractAddress, holderKeyHex);
-    if (typedThreshold === null) {
-      throw new Error(`Typed verifier read did not find a proof for holder key ${holderKeyHex}`);
+    const claim = await readClient.readClaim(contractAddress, claimIdentity.claimKeyHex);
+    if (claim === null) throw new Error(`Typed verifier read did not find ${claimIdentity.claimKeyHex}`);
+    if (claim.thresholdMinor !== thresholdMinor) {
+      throw new Error(`Typed verifier threshold ${claim.thresholdMinor} did not equal ${thresholdMinor}`);
     }
-    if (typedThreshold < threshold) {
-      throw new Error(`Typed verifier read returned ${typedThreshold}, below proof threshold ${threshold}`);
+    if (claim.credentialType !== 1n || claim.validUntil !== validUntil || claim.providerId !== 1n) {
+      throw new Error('Typed verifier metadata did not match type, validity, and provider expectations');
     }
 
-    console.log(JSON.stringify({
-      ok: true,
-      contract: contractAddress,
-      wallet,
-      network,
-      providerId: attestation.providerId,
-      threshold: threshold.toString(),
-      holderKeyHash: holderKeyHash.toString(),
-      holderKey: holderKeyHex,
-      typedVerifierThreshold: typedThreshold.toString(),
-      call: parseLastJson(callOutput),
-      state: parseLastJson(stateOutput),
-    }, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          ok: true,
+          contract: contractAddress,
+          wallet,
+          network,
+          requestScope: bytesToHex(requestScope),
+          claimKey: claimIdentity.claimKeyHex,
+          credentialType: 'MONTHLY_INCOME_BRL',
+          thresholdMajor: thresholdMajor.toString(),
+          thresholdMinor: thresholdMinor.toString(),
+          validUntil: validUntil.toString(),
+          providerId: attestation.providerId,
+          call: parseLastJson(callOutput),
+          state: parseLastJson(stateOutput),
+        },
+        null,
+        2,
+      ),
+    );
   } finally {
     apiProcess?.kill();
   }
 }
 
-main().catch((err) => {
-  console.error(err instanceof Error ? err.message : String(err));
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
 });

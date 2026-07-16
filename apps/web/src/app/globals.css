@@ -313,9 +313,9 @@ nextjs-portal {
 .status-mark.bad { color: var(--bad); }
 .status-mark.neutral { color: var(--text-muted); }
 
-.holder-key { margin-top: 12px; }
+.claim-key { margin-top: 12px; }
 
-.holder-key .k {
+.claim-key .k {
   display: block;
   font-size: 11.5px;
   color: var(--text-muted);

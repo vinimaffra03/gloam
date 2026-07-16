@@ -14,7 +14,7 @@ describe('Predicate / Threshold', () => {
     expect(() => Threshold.of(-1n)).toThrow(InvalidThresholdError);
   });
 
-  it('max keeps the higher threshold (mirrors provenThreshold)', () => {
+  it('max keeps the higher of two threshold values', () => {
     expect(Threshold.of(4000n).max(Threshold.of(3000n)).value).toBe(4000n);
     expect(Threshold.of(3000n).max(Threshold.of(4000n)).value).toBe(4000n);
   });

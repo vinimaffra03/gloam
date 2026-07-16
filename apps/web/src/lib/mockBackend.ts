@@ -1,90 +1,134 @@
-// In-memory mock backend. Faithfully replicates the OBSERVABLE semantics of the
-// real contract (packages/contract/src/credential.compact), so the UI behaves
-// identically once a real Midnight backend is dropped in.
 import {
-  AttributeValue,
-  Threshold,
   BelowThresholdError,
+  ClaimKey,
   NoAttestationError,
   ProofReplayError,
+  Threshold,
 } from '@gloam/domain';
-import type { CredentialBackend, ProveResult } from './backend';
+import type {
+  AttestResult,
+  CredentialBackend,
+  DemoPublicIncomeClaim,
+  ProveResult,
+} from './backend';
+import {
+  DEMO_CREDENTIAL_TYPE_CODE,
+  DEMO_PROVIDER_ID,
+  createDemoValidUntil,
+  credentialTypeFromLedger,
+  majorToMinorUnits,
+  minorToMajorUnits,
+  normalizeClaimKey,
+  randomRequestScope,
+} from './demoContract';
 
-/** Private, issuer-attested record. Never exposed outside this module. */
 interface PrivateAttestation {
   holderRef: string;
-  value: bigint; // PRIVATE — the whole point is that this never escapes.
+  incomeMinor: bigint;
+  requestScope: Uint8Array;
+  claimKey: string;
+  credentialType: bigint;
+  validUntil: bigint;
+  providerId: bigint;
 }
 
-/** Composite identity key, mirroring deriveUserPublicKey(secret, pin). */
-function identityKey(holderRef: string, pin: number): string {
-  return `${holderRef.trim().toLowerCase()}#${pin}`;
+interface PublicClaimRecord {
+  thresholdMinor: bigint;
+  credentialType: bigint;
+  validUntil: bigint;
+  providerId: bigint;
+}
+
+function holderLabelKey(holderRef: string): string {
+  return holderRef.trim().toLowerCase();
 }
 
 export class MockCredentialBackend implements CredentialBackend {
+  readonly demoOnly = true as const;
   readonly modeLabel = 'demo · mock';
 
-  // PRIVATE state — analogous to the prover's private state on Midnight.
   readonly #attestations = new Map<string, PrivateAttestation>();
-  // PUBLIC ledger state — analogous to `provenThreshold` on-chain.
-  readonly #provenThreshold = new Map<string, bigint>();
-  // Anti-replay markers — analogous to `usedNullifiers`.
-  readonly #usedNullifiers = new Set<string>();
+  readonly #provenClaims = new Map<string, PublicClaimRecord>();
+  readonly #usedClaimKeys = new Set<string>();
   #latencyMs = 400;
 
-  async attest(holderRef: string, pin: number, value: bigint): Promise<void> {
+  async attest(holderRef: string, incomeMajor: bigint): Promise<AttestResult> {
     await this.#delay();
-    const ref = holderRef.trim();
-    if (ref.length === 0) throw new Error('Identificador do titular é obrigatório.');
-    AttributeValue.of(value); // validates non-negative
-    if (value <= 0n) throw new Error('O valor deve ser maior que zero.');
-    this.#attestations.set(identityKey(ref, pin), { holderRef: ref, value });
+    return this.#storeAttestation(holderRef, incomeMajor);
   }
 
-  async proveAtLeast(holderRef: string, pin: number, threshold: bigint): Promise<ProveResult> {
+  async proveAtLeast(holderRef: string, thresholdMajor: bigint): Promise<ProveResult> {
     await this.#delay();
-    const bound = Threshold.of(threshold); // throws InvalidThresholdError if <= 0
-
-    const attestation = this.#attestations.get(identityKey(holderRef, pin));
+    const threshold = Threshold.of(thresholdMajor);
+    const thresholdMinor = majorToMinorUnits(threshold.value);
+    const attestation = this.#attestations.get(holderLabelKey(holderRef));
     if (!attestation) throw new NoAttestationError();
+    if (attestation.incomeMinor < thresholdMinor) throw new BelowThresholdError();
+    if (this.#usedClaimKeys.has(attestation.claimKey)) throw new ProofReplayError();
 
-    // The value is read ONLY to compare; it is never returned.
-    if (!bound.isSatisfiedBy(attestation.value)) throw new BelowThresholdError();
-
-    const nullifier = `${identityKey(holderRef, pin)}@${threshold}`;
-    if (this.#usedNullifiers.has(nullifier)) throw new ProofReplayError();
-    this.#usedNullifiers.add(nullifier);
-
-    const prior = this.#provenThreshold.get(attestation.holderRef) ?? 0n;
-    this.#provenThreshold.set(attestation.holderRef, threshold > prior ? threshold : prior);
-
-    // In mock mode the lookup key is simply the holder ref.
-    return { holderKey: attestation.holderRef };
+    this.#usedClaimKeys.add(attestation.claimKey);
+    this.#provenClaims.set(attestation.claimKey, {
+      thresholdMinor,
+      credentialType: attestation.credentialType,
+      validUntil: attestation.validUntil,
+      providerId: attestation.providerId,
+    });
+    return { claimKey: attestation.claimKey };
   }
 
-  async getProvenThreshold(holderRef: string): Promise<bigint | null> {
+  async getProvenClaim(claimKey: string): Promise<DemoPublicIncomeClaim | null> {
     await this.#delay();
-    return this.#provenThreshold.get(holderRef.trim()) ?? null;
+    const normalized = normalizeClaimKey(claimKey);
+    const claim = this.#provenClaims.get(normalized);
+    if (!claim) return null;
+    return {
+      claimKey: normalized,
+      thresholdMajor: minorToMajorUnits(claim.thresholdMinor),
+      credentialType: credentialTypeFromLedger(claim.credentialType),
+      validUntil: claim.validUntil,
+      providerId: Number(claim.providerId),
+    };
   }
 
-  // --- Demo-only helpers (NOT part of CredentialBackend) --------------------
-  // Expose IDENTITIES only — never the value.
   listAttestedHolders(): string[] {
-    const ids = new Set<string>();
-    for (const a of this.#attestations.values()) ids.add(a.holderRef);
-    return [...ids].sort((x, y) => x.localeCompare(y));
+    return [...this.#attestations.values()]
+      .map((attestation) => attestation.holderRef)
+      .sort((left, right) => left.localeCompare(right));
   }
 
-  listHoldersWithProofs(): string[] {
-    return [...this.#provenThreshold.keys()].sort((x, y) => x.localeCompare(y));
+  listProvenClaimKeys(): string[] {
+    return [...this.#provenClaims.keys()].sort((left, right) => left.localeCompare(right));
   }
 
   seedDemoData(): void {
-    this.#attestations.set(identityKey('Ana Souza', 4321), { holderRef: 'Ana Souza', value: 8500n });
+    this.#storeAttestation('Ana Souza', 8500n);
   }
 
   setLatency(ms: number): void {
     this.#latencyMs = Math.max(0, ms);
+  }
+
+  #storeAttestation(holderRef: string, incomeMajor: bigint): AttestResult {
+    const ref = holderRef.trim();
+    if (!ref) throw new Error('Holder is required.');
+    const incomeMinor = majorToMinorUnits(incomeMajor);
+    if (incomeMinor <= 0n) throw new Error('Income must be greater than zero.');
+
+    const labelKey = holderLabelKey(ref);
+    const requestScope = randomRequestScope();
+    // Mock mode mirrors request isolation without loading Compact/WASM. Real
+    // localnet and Lace adapters derive this key with the compiled circuit.
+    const claimKey = ClaimKey.fromBytes(randomRequestScope()).toHex();
+    this.#attestations.set(labelKey, {
+      holderRef: ref,
+      incomeMinor,
+      requestScope,
+      claimKey,
+      credentialType: DEMO_CREDENTIAL_TYPE_CODE,
+      validUntil: createDemoValidUntil(),
+      providerId: BigInt(DEMO_PROVIDER_ID),
+    });
+    return { claimKey };
   }
 
   #delay(): Promise<void> {

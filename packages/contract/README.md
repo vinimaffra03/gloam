@@ -1,112 +1,130 @@
 # @gloam/contract
 
-The Gloam Compact smart contract is the core of the product. It implements a
-selective-disclosure credential primitive: an issuer-attested private attribute
-is proven against a threshold, revealing only the predicate.
+Contract V1.1 proves one statement for the Gloam proptech MVP:
+`monthly BRL income >= verifier threshold`.
+
+It is not a general credential primitive. The only supported credential is
+`MONTHLY_INCOME_BRL` (Compact code `1`).
+
+## Protocol Types
+
+| Name | Type | Meaning |
+|---|---|---|
+| `incomeMinor` | `Uint<64>` | Private monthly BRL income in centavos |
+| `thresholdMinor` | `Uint<64>` | Public verifier threshold in centavos |
+| `requestScope` | `Bytes<32>` | Fresh random value unique to one request |
+| `claimKey` | `Bytes<32>` | Request-specific public ledger key |
+| `validUntil` | `Uint<64>` | Exclusive Unix-seconds validity boundary |
+| `providerId` | `Uint<16>` | Public provider registry identifier |
+
+Protocol money is always integer centavos. R$6,000.00 is `600000`, never a
+floating-point or decimal-reais value.
+
+## Request And Signature Binding
+
+The product must generate a cryptographically random 32-byte `requestScope` for
+every request and never reuse it. The circuit derives:
+
+```text
+claimKey = deriveClaimKey(holderSecret, requestScope)
+claimCommitment = claimCommitment(claimKey)
+```
+
+A different request scope produces a different claim key. The issuer's
+Schnorr/Jubjub signature binds this four-field message in order:
+
+```text
+[incomeMinor, claimCommitment, credentialType, validUntil]
+```
+
+`providerId` selects the registered public key used for in-circuit verification
+and is included in the resulting public claim.
+
+## Public And Private State
+
+One successful request inserts a `provenClaims[claimKey]` record containing
+exactly:
+
+- `thresholdMinor`
+- `credentialType`
+- `validUntil`
+- `providerId`
+
+Together with the map key, the verifier-facing public claim is `claimKey`,
+`thresholdMinor`, `credentialType`, `validUntil`, and `providerId`.
+
+Raw `incomeMinor`, holder secret, issuer signature, and source documents remain
+private and are not stored in `provenClaims`. Provider identity, public keys,
+and registry activity may be public.
+
+## Replay, Expiry, And Revocation
+
+The nullifier and claim insertion are keyed to one request claim. Replaying the
+same request is rejected. A new request scope creates a new claim key, so the
+same holder may prove the same threshold for another request. There is no
+holder-global state or highest-threshold accumulator.
+
+The circuit requires `validUntil > 0`; it cannot enforce current wall-clock
+time. Provider removal prevents future proofs with that registry entry but does
+not erase an existing claim. The product API must enforce wall-clock expiry,
+current revocation, and exact equality with all expected public claim metadata.
+That API is Sprint 2/3 and is not implemented here.
 
 ## Files
 
-- `src/credential.compact` - the contract, with proof of income as the first credential.
-- `src/schnorr.compact` - Schnorr/Jubjub signature verification, run in-circuit.
-- `src/witnesses.ts` - private state and witness implementations.
-- `src/test/` - in-process simulator plus the privacy spec.
-- `src/managed/credential/` - Compact compiler output.
+- `src/credential.compact`: Contract V1.1 circuits and ledger state.
+- `src/schnorr.compact`: Schnorr/Jubjub verification used in-circuit.
+- `src/witnesses.ts`: prover-private income, signature, validity, and secret.
+- `src/client.ts`: claim derivation and typed public claim reads.
+- `src/test/`: generated-contract simulator and Contract V1.1 behavior tests.
+- `src/managed/credential/`: generated compiler output; never hand-edit it.
 
-## Privacy Invariants
-
-- The attribute value lives in witness/private state and never reaches the ledger.
-- A proof discloses only the threshold and the predicate result.
-- Attestations are issuer-signed with Schnorr/Jubjub and verified in-circuit.
-- Holder identity is witness-derived, not the wallet key.
-- Nullifiers block replay of the same holder/threshold proof.
-- The public record keeps the highest threshold proven per holder.
-
-## Build And Test
-
-Requires the Midnight Compact toolchain, compiler `0.31.x`, language `0.23`,
-installed on Linux/WSL.
+## Compile And Test
 
 ```bash
 pnpm --filter @gloam/contract compact
 pnpm --filter @gloam/contract test
 ```
 
-The ZK proving/verifier keys under `src/managed/**/keys` and `**/zkir` are large
-and regenerable. The JS/TS bindings under `src/managed/**/contract` are kept so
-the repo type-checks after a clean clone.
-
-## Localnet E2E
-
-Deploying and generating real proofs needs Docker localnet, the Midnight proof
-server and a funded wallet. The root scripts keep this reproducible:
+For a Compact behavior change, use the compile-and-test gate:
 
 ```bash
-pnpm localnet:reset
-pnpm localnet:deploy
+pnpm --filter @gloam/contract test:compile
 ```
 
-`localnet:reset` performs a controlled Docker localnet reset, then deploys the
-contract and registers provider `1`. `localnet:deploy` uses an already-running
-localnet and updates `.env.local` with the new contract address. Both commands
-default to a `100000` NIGHT local airdrop and require at least `10` DUST before
-deploy (`GLOAM_LOCALNET_AIRDROP_NIGHT` and `GLOAM_LOCALNET_MIN_DUST` can
-override those values for debugging).
+`scripts/compile-compact.mjs` is the supported wrapper:
 
-After deployment, run from the project root:
+- If `COMPACT_BIN` is set, it executes that compiler path.
+- On non-Windows systems, it executes `compact` directly.
+- On Windows without `COMPACT_BIN`, it maps the checkout to `/mnt/<drive>/...`
+  and invokes `compact` through `wsl.exe`.
 
-```bash
-GLOAM_PROOF_TIMEOUT_MS=120000 pnpm localnet:e2e
+Example explicit compiler selection in PowerShell:
+
+```powershell
+$env:COMPACT_BIN = 'C:\path\to\compact.exe'
+pnpm --filter @gloam/contract compact
 ```
 
-The script requests an issuer signature, passes the attested income and
-signature as private witnesses to the local CLI process, calls
-`proveIncomeAtLeast`, and should record only the threshold on-chain.
+Write the failing simulator test first, edit Compact source, regenerate the
+managed contract, then rerun the test. Signature message changes also require
+matching signer/domain tests. Do not treat stale generated bindings as proof of
+the source contract.
 
-Last validated workspace status: **localnet green** on 2026-07-11 for the local
-`undeployed` stack. The recovered contract was
-`3e1b0cf41029f5f3826d35cca0deb19c46553455cb5eba01048acc57fcb763ca`, and
-`pnpm localnet:e2e` confirmed the typed verifier read returns a threshold at
-least as high as the proof threshold. The final gate run proved `6957` and read
-`6957`, because the public record keeps the highest proven bound. Only claim
-localnet green for environments where this command completes and the typed
-verifier read confirms the recorded threshold. The localnet was torn down after
-validation; run `pnpm localnet:reset` to recreate and redeploy it.
+## Validation Status
 
-## Testnet (preprod) - experimental
+- Contract V1.1 compiled simulator tests: green.
+- Contract V1.1 localnet: green on 2026-07-15 after clean reset/deploy, provider
+  registration, a real proof, and exact typed claim metadata validation.
+- Preprod deployment: blocked/unverified.
+- Lace live proof/read: blocked/unverified.
 
-`pnpm testnet:address`, `pnpm testnet:balance` and `pnpm testnet:deploy` now
-use `@midnight-ntwrk/wallet-sdk`, following the zkloan preprod-remote pattern.
-The tooling is implemented, but the current status is **preprod blocked** until
-a funded wallet can sync/deploy without timeout or heap-abort guard failures.
-Do not claim "testnet live" until a public contract address is deployed and
-verified.
+Historical localnet addresses and results from earlier semantics do not validate
+Contract V1.1. `pnpm localnet:e2e` must read the request claim and match all
+public metadata exactly after every contract change before localnet remains
+green.
 
-1. Print the faucet address without network sync:
-
-```bash
-pnpm testnet:address
-```
-
-2. Fund the deployer wallet with tNIGHT at https://faucet.preprod.midnight.network
-   (use the printed `mn_addr_preprod1...` address; tokens take a few minutes).
-3. Keep the local proof server running (the same Docker container as localnet).
-4. Check the wallet first:
-
-```bash
-pnpm testnet:balance
-```
-
-`GLOAM_TESTNET_SYNC_TIMEOUT_MS` defaults to `120000`; `GLOAM_TESTNET_HEAP_ABORT_MB`
-defaults to `1800`. A timeout or heap guard exit means preprod is still blocked,
-not live.
-
-5. From the project root:
-
-```bash
-pnpm testnet:deploy
-```
-
-The script registers DUST, deploys the credential contract to preprod and
-registers provider `1` with the issuer public key, then prints the `.env.local`
-lines to switch the app to testnet. The deployer's witness secret becomes the
-on-chain admin - same trust model as localnet.
+The existing `CredentialBackend`, Lace `localStorage`, and local `dev-holder`
+integrations elsewhere in the repo are `/demo`-only and are never product
+architecture. Product `/verifier`, `/prove`, Supabase, auth, and persistence are
+Sprint 2/3 and are not implemented.
