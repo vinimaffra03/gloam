@@ -2,6 +2,8 @@ import 'server-only';
 
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { createConnection } from 'node:net';
 import { dirname, join } from 'node:path';
 import { deriveClaimIdentity, hexToBytes32 } from '@gloam/contract';
 import { credentialTypeToCode, type AttestationResponse, type PublicVerificationRequestDTO } from '@gloam/domain';
@@ -9,11 +11,55 @@ import { credentialTypeToCode, type AttestationResponse, type PublicVerification
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 180_000;
 const MAX_OUTPUT_CHARS = 20_000;
+const DEFAULT_PREFLIGHT_TIMEOUT_MS = 5_000;
+const MAX_PREFLIGHT_TIMEOUT_MS = 15_000;
+const CHILD_ENV_KEYS = [
+  'PATH',
+  'PATHEXT',
+  'SYSTEMROOT',
+  'SystemRoot',
+  'WINDIR',
+  'COMSPEC',
+  'TEMP',
+  'TMP',
+  'HOME',
+  'USERPROFILE',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'ProgramFiles',
+  'ProgramFiles(x86)',
+  'ProgramW6432',
+  'LANG',
+  'CI',
+  'TERM',
+  'NO_COLOR',
+  'FORCE_COLOR',
+  'TZ',
+] as const;
 
 export interface LocalnetProductProofConfig {
   network: string;
   contractAddress: string;
   wallet: string;
+  nodeUrl: string;
+  indexerUrl: string;
+  proofServerUrl: string;
+}
+
+interface LocalnetServiceStatus {
+  running: boolean;
+  health: string;
+}
+
+interface LocalnetPreflightOptions {
+  resolveCli?: () => string;
+  inspectService?: (name: string, timeoutMs: number) => Promise<LocalnetServiceStatus>;
+  probeTcp?: (url: string, timeoutMs: number, signal?: AbortSignal) => Promise<void>;
+  fetcher?: typeof fetch;
+  timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export class LocalnetProductProofError extends Error {
@@ -50,10 +96,16 @@ function resolvedEnv(): Record<string, string | undefined> {
 
 export function localnetProductProofConfig(): LocalnetProductProofConfig {
   const env = resolvedEnv();
+  const indexerWsUrl = env.MIDNIGHT_INDEXER_WS_URL?.trim()
+    || 'ws://127.0.0.1:8088/api/v4/graphql/ws';
   return {
     network: env.MIDNIGHT_NETWORK?.trim() || 'undeployed',
     contractAddress: env.MIDNIGHT_CONTRACT_ADDRESS?.trim() || '',
     wallet: env.MIDNIGHT_WALLET?.trim() || 'gloam-dev',
+    nodeUrl: env.MIDNIGHT_NODE_URL?.trim() || 'ws://127.0.0.1:9944',
+    indexerUrl: env.MIDNIGHT_INDEXER_URL?.trim()
+      || indexerWsUrl.replace(/^ws/, 'http').replace(/\/ws$/, ''),
+    proofServerUrl: env.MIDNIGHT_PROOF_SERVER_URL?.trim() || 'http://127.0.0.1:6300',
   };
 }
 
@@ -65,6 +117,63 @@ function contractDirectory(): string {
     directory = dirname(directory);
   }
   throw new LocalnetProductProofError('LOCALNET_CONFIG_INVALID', 'The local contract workspace was not found.');
+}
+
+export function resolveMidnightWalletCli(options: {
+  resolvePackage?: () => string;
+  exists?: (path: string) => boolean;
+  cwd?: string;
+} = {}): string {
+  const exists = options.exists ?? existsSync;
+  if (options.resolvePackage) {
+    const walletCli = join(dirname(options.resolvePackage()), 'dist', 'wallet.js');
+    if (exists(walletCli)) return walletCli;
+  } else {
+    let directory = options.cwd ?? process.cwd();
+    for (let depth = 0; depth < 6; depth += 1) {
+      const walletCli = join(directory, 'node_modules', 'midnight-wallet-cli', 'dist', 'wallet.js');
+      if (exists(walletCli)) return walletCli;
+      const parent = dirname(directory);
+      if (parent === directory) break;
+      directory = parent;
+    }
+    try {
+      const packageJson = createRequire(import.meta.url).resolve('midnight-wallet-cli/package.json');
+      const walletCli = join(dirname(packageJson), 'dist', 'wallet.js');
+      if (exists(walletCli)) return walletCli;
+    } catch {
+      // The workspace search above is the stable path under the Next.js server bundle.
+    }
+  }
+  throw new LocalnetProductProofError(
+    'LOCALNET_CLI_MISSING',
+    'The pinned Midnight wallet CLI is missing. Run pnpm install from the repository root.',
+  );
+}
+
+export function createLocalProofProcessEnv(
+  source: NodeJS.ProcessEnv | Record<string, string | undefined>,
+  witness: Record<string, string>,
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const key of CHILD_ENV_KEYS) {
+    const value = source[key];
+    if (value !== undefined) env[key] = value;
+  }
+  return { ...env, ...witness };
+}
+
+export function createLocalProofCliInvocation(
+  walletCli: string,
+  args: string[],
+  witness: Record<string, string>,
+  source: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,
+): { command: string; args: string[]; env: Record<string, string> } {
+  return {
+    command: process.execPath,
+    args: [walletCli, ...args],
+    env: createLocalProofProcessEnv(source, witness),
+  };
 }
 
 function appendCapped(current: string, value: string): string {
@@ -89,6 +198,174 @@ function killProcessTree(pid: number | undefined): void {
   }
 }
 
+function preflightTimeoutMs(configured?: number): number {
+  const parsed = Number(configured ?? process.env.GLOAM_LOCALNET_PREFLIGHT_TIMEOUT_MS ?? DEFAULT_PREFLIGHT_TIMEOUT_MS);
+  return Number.isFinite(parsed) && parsed > 0
+    ? Math.min(parsed, MAX_PREFLIGHT_TIMEOUT_MS)
+    : DEFAULT_PREFLIGHT_TIMEOUT_MS;
+}
+
+async function inspectDockerService(
+  name: string,
+  timeout: number,
+): Promise<LocalnetServiceStatus> {
+  return new Promise((resolve, reject) => {
+    let stdout = '';
+    let stopped = false;
+    const child = spawn('docker', ['inspect', '--format', '{{json .State}}', name], {
+      env: createLocalProofProcessEnv(process.env, {}) as NodeJS.ProcessEnv,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+    const timer = setTimeout(() => {
+      stopped = true;
+      killProcessTree(child.pid);
+      try { child.kill('SIGKILL'); } catch { /* Process tree cleanup may have won. */ }
+    }, timeout);
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdout = appendCapped(stdout, chunk.toString('utf8'));
+    });
+    child.on('error', () => {
+      clearTimeout(timer);
+      reject(new Error('docker inspect failed'));
+    });
+    child.on('close', (status: number | null) => {
+      clearTimeout(timer);
+      if (stopped || status !== 0) {
+        reject(new Error('docker service is unavailable'));
+        return;
+      }
+      try {
+        const state = JSON.parse(stdout.trim()) as {
+          Running?: unknown;
+          Health?: { Status?: unknown };
+        };
+        resolve({
+          running: state.Running === true,
+          health: typeof state.Health?.Status === 'string' ? state.Health.Status : 'none',
+        });
+      } catch {
+        reject(new Error('docker service state is invalid'));
+      }
+    });
+  });
+}
+
+async function probeTcpEndpoint(
+  endpoint: string,
+  timeout: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  const url = new URL(endpoint);
+  const port = Number(url.port || (url.protocol === 'https:' || url.protocol === 'wss:' ? 443 : 80));
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const socket = createConnection({ host: url.hostname, port });
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      socket.destroy();
+      if (error) reject(error);
+      else resolve();
+    };
+    const onAbort = () => finish(new DOMException('Aborted', 'AbortError'));
+    const timer = setTimeout(() => finish(new Error('TCP readiness check timed out')), timeout);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    socket.once('connect', () => finish());
+    socket.once('error', () => finish(new Error('TCP readiness check failed')));
+  });
+}
+
+async function assertIndexedContractState(
+  config: LocalnetProductProofConfig,
+  fetcher: typeof fetch,
+  timeout: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const response = await fetcher(config.indexerUrl, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query: 'query GLOAM_LOCAL_CONTRACT_PREFLIGHT($address: HexEncoded!) { contractAction(address: $address) { state } }',
+        variables: { address: config.contractAddress },
+      }),
+      signal: controller.signal,
+    });
+    const payload: unknown = await response.json().catch(() => null);
+    const data = response.ok && payload && typeof payload === 'object' && 'data' in payload
+      && payload.data && typeof payload.data === 'object'
+      ? payload.data
+      : null;
+    const action = data && 'contractAction' in data && data.contractAction
+      && typeof data.contractAction === 'object'
+      ? data.contractAction
+      : null;
+    if (!action || !('state' in action) || typeof action.state !== 'string' || !action.state) {
+      throw new Error('contract state unavailable');
+    }
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+export async function preflightProductRequestOnLocalnet(
+  config: LocalnetProductProofConfig,
+  options: LocalnetPreflightOptions = {},
+): Promise<void> {
+  if (config.network !== 'undeployed') {
+    throw new LocalnetProductProofError('LOCALNET_ONLY', 'The local proof adapter only supports undeployed localnet.');
+  }
+  if (!config.contractAddress) {
+    throw new LocalnetProductProofError('LOCALNET_CONFIG_INVALID', 'The local contract address is not configured.');
+  }
+
+  const timeout = preflightTimeoutMs(options.timeoutMs);
+  try {
+    (options.resolveCli ?? resolveMidnightWalletCli)();
+    const inspect = options.inspectService ?? inspectDockerService;
+    const services = ['node', 'indexer', 'proof-server'] as const;
+    const statuses = await Promise.all(services.map(async (name) => ({
+      name,
+      status: await inspect(name, timeout),
+    })));
+    if (statuses.some(({ status }) => !status.running || !['healthy', 'none'].includes(status.health))) {
+      throw new Error('localnet container unhealthy');
+    }
+
+    const probe = options.probeTcp ?? probeTcpEndpoint;
+    await Promise.all([
+      probe(config.nodeUrl, timeout, options.signal),
+      probe(config.indexerUrl, timeout, options.signal),
+      probe(config.proofServerUrl, timeout, options.signal),
+    ]);
+    await assertIndexedContractState(
+      config,
+      options.fetcher ?? fetch,
+      timeout,
+      options.signal,
+    );
+  } catch (error) {
+    if (error instanceof LocalnetProductProofError) throw error;
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new LocalnetProductProofError('LOCALNET_PROOF_CANCELLED', 'The local proof readiness check was cancelled.');
+    }
+    throw new LocalnetProductProofError(
+      'LOCALNET_PROOF_UNAVAILABLE',
+      'Midnight localnet is not ready. Check Docker, the node, indexer, proof server, and deployed contract.',
+    );
+  }
+}
+
 function timeoutMs(): number {
   const parsed = Number(process.env.GLOAM_PROOF_TIMEOUT_MS ?? DEFAULT_TIMEOUT_MS);
   return Number.isFinite(parsed) && parsed > 0
@@ -108,7 +385,7 @@ async function runCli(
     let stoppedBy: 'timeout' | 'abort' | null = null;
     const child = spawn(command, args, {
       cwd: contractDirectory(),
-      env: { ...process.env, ...env },
+      env: env as NodeJS.ProcessEnv,
       windowsHide: true,
     });
     const stop = (reason: 'timeout' | 'abort') => {
@@ -185,8 +462,6 @@ export async function proveProductRequestOnLocalnet(input: {
     assertMetadata(input.request, input.attestation, claimKey);
 
     const args = [
-      '-y',
-      'midnight-wallet-cli@latest',
       'contract',
       'call',
       '--managed',
@@ -206,10 +481,7 @@ export async function proveProductRequestOnLocalnet(input: {
       }),
       '--json',
     ];
-    const npxCli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npx-cli.js');
-    const command = existsSync(npxCli) ? process.execPath : process.platform === 'win32' ? 'npx.cmd' : 'npx';
-    const prefix = existsSync(npxCli) ? [npxCli] : [];
-    const { output, status } = await runCli(command, [...prefix, ...args], {
+    const invocation = createLocalProofCliInvocation(resolveMidnightWalletCli(), args, {
       GLOAM_USER_SECRET_HEX: input.userSecretHex,
       GLOAM_ATTESTED_INCOME_MINOR: input.attestation.incomeMinor,
       GLOAM_ATTESTATION_CREDENTIAL_TYPE: String(credentialTypeToCode(input.attestation.credentialType)),
@@ -218,7 +490,13 @@ export async function proveProductRequestOnLocalnet(input: {
       GLOAM_ATTESTATION_ANN_X: input.attestation.signature.announcement.x,
       GLOAM_ATTESTATION_ANN_Y: input.attestation.signature.announcement.y,
       GLOAM_ATTESTATION_RESPONSE: input.attestation.signature.response,
-    }, input.signal);
+    });
+    const { output, status } = await runCli(
+      invocation.command,
+      invocation.args,
+      invocation.env,
+      input.signal,
+    );
 
     if (status !== 0) {
       if (/Income below requested threshold|failed assert/i.test(output)) {

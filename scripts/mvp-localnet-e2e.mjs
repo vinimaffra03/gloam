@@ -1,16 +1,21 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureCompactArtifacts, missingCompactArtifacts } from './compact-assets.mjs';
+import { cleanSensitiveE2eArtifacts } from './e2e-artifacts.mjs';
+import { buildApiServerEnv, buildWebServerEnv } from './e2e-server-env.mjs';
+import { midnightWalletInvocation } from './midnight-wallet-cli.mjs';
+import { minimalChildEnv, positiveTimeout } from './process-env.mjs';
 import { readSupabaseEnv, runSupabase } from './supabase-env.mjs';
 
 const scriptPath = fileURLToPath(import.meta.url);
 const root = resolve(dirname(scriptPath), '..');
 const apiMain = join(root, 'apps', 'api', 'dist', 'main.js');
 const localEnvPath = join(root, '.env.local');
-const sensitiveResultsPath = join(root, 'e2e', '.artifacts', 'test-results');
+const managedCredentialDir = join(root, 'packages', 'contract', 'src', 'managed', 'credential');
 
 export function redactSecrets(value) {
   return String(value ?? '')
@@ -99,22 +104,11 @@ function pnpmInvocation(args) {
   };
 }
 
-function npxInvocation(args) {
-  const npxCli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npx-cli.js');
-  if (existsSync(npxCli)) {
-    return { command: process.execPath, args: [npxCli, '-y', 'midnight-wallet-cli@latest', ...args] };
-  }
-  return {
-    command: process.platform === 'win32' ? 'npx.cmd' : 'npx',
-    args: ['-y', 'midnight-wallet-cli@latest', ...args],
-  };
-}
-
 function runCommand(command, args, options = {}) {
   return new Promise((resolveRun, reject) => {
     const child = spawn(command, args, {
       cwd: options.cwd ?? root,
-      env: { ...process.env, ...options.env },
+      env: minimalChildEnv(options.env),
       shell: false,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -123,10 +117,29 @@ function runCommand(command, args, options = {}) {
     const stderr = redactedWriter(process.stderr);
     child.stdout.on('data', (chunk) => stdout.write(chunk));
     child.stderr.on('data', (chunk) => stderr.write(chunk));
-    child.once('error', reject);
+    let timedOut = false;
+    const timer = options.timeoutMs
+      ? setTimeout(() => {
+          timedOut = true;
+          child.kill('SIGKILL');
+        }, options.timeoutMs)
+      : undefined;
+    child.once('error', (error) => {
+      if (timer) clearTimeout(timer);
+      reject(error);
+    });
     child.once('exit', (code, signal) => {
+      if (timer) clearTimeout(timer);
       stdout.flush();
       stderr.flush();
+      if (timedOut) {
+        reject(
+          new Error(
+            `${options.label ?? command} timed out after ${Math.round(options.timeoutMs / 1000)}s.`,
+          ),
+        );
+        return;
+      }
       if (code === 0 || options.allowFailure) {
         resolveRun({ code: code ?? 1, signal });
         return;
@@ -136,18 +149,20 @@ function runCommand(command, args, options = {}) {
   });
 }
 
-function runPnpm(args, env = {}) {
+function runPnpm(args, env = {}, options = {}) {
   const invocation = pnpmInvocation(args);
   return runCommand(invocation.command, invocation.args, {
     env,
     label: `pnpm ${args.join(' ')}`,
+    timeoutMs:
+      options.timeoutMs ?? positiveTimeout(process.env.GLOAM_PNPM_COMMAND_TIMEOUT_MS, 600_000),
   });
 }
 
 function startManaged(command, args, env) {
   const child = spawn(command, args, {
     cwd: root,
-    env: { ...process.env, ...env },
+    env: minimalChildEnv(env),
     detached: process.platform !== 'win32',
     windowsHide: true,
     shell: false,
@@ -200,6 +215,9 @@ async function stopManaged(child) {
     spawnSync('taskkill.exe', ['/pid', String(child.pid), '/t', '/f'], {
       stdio: 'ignore',
       windowsHide: true,
+      env: minimalChildEnv(),
+      timeout: 10_000,
+      killSignal: 'SIGKILL',
     });
     await waitForExit(child, 5_000);
     return;
@@ -224,16 +242,29 @@ function localnetIsRunning() {
     cwd: root,
     encoding: 'utf8',
     windowsHide: true,
+    env: minimalChildEnv(),
+    timeout: 30_000,
+    killSignal: 'SIGKILL',
   });
+  if (result.error?.code === 'ETIMEDOUT') {
+    throw new Error('docker inspect timed out after 30s. Check that the Docker daemon is running and responsive.');
+  }
+  if (result.error) {
+    throw new Error(`docker inspect could not start: ${result.error.message}. Check the Docker daemon.`);
+  }
+  if (result.status !== 0 && /daemon|docker_engine|connect|pipe/i.test(result.stderr ?? '')) {
+    throw new Error(`docker inspect could not reach the Docker daemon: ${result.stderr.trim()}`);
+  }
   return result.status === 0 && result.stdout.trim() === 'true';
 }
 
 async function stopLocalnetStartedHere() {
-  const invocation = npxInvocation(['localnet', 'down']);
+  const invocation = midnightWalletInvocation(['localnet', 'down']);
   await runCommand(invocation.command, invocation.args, {
     cwd: join(root, 'packages', 'contract'),
     label: 'midnight localnet down',
     allowFailure: true,
+    timeoutMs: 60_000,
   });
 }
 
@@ -248,6 +279,16 @@ export async function main() {
   let webProcess;
 
   try {
+    const missingArtifacts = missingCompactArtifacts(managedCredentialDir);
+    if (missingArtifacts.length > 0) {
+      phase(`Compiling missing ignored Compact assets: ${missingArtifacts.join(', ')}.`);
+      await ensureCompactArtifacts(managedCredentialDir, () =>
+        runPnpm(['contract:compile'], {}, {
+          timeoutMs: positiveTimeout(process.env.GLOAM_COMPACT_COMPILE_TIMEOUT_MS, 600_000),
+        }),
+      );
+    }
+
     phase('Building domain, contract and API prerequisites.');
     await runPnpm([
       '--filter',
@@ -299,25 +340,37 @@ export async function main() {
         ? { GLOAM_USER_SECRET_FILE: local.GLOAM_USER_SECRET_FILE }
         : {}),
     };
-    const sharedEnv = {
-      ...chainEnv,
-      GLOAM_DATABASE_URL: must(supabase.databaseUrl, 'Supabase database URL'),
-      GLOAM_WEB_ORIGIN: webUrl,
-      GLOAM_HOLDER_BASE_URL: webUrl,
-      GLOAM_REQUEST_TTL_SECONDS: '604800',
-      GLOAM_DEV_ISSUER_ENABLED: 'false',
-      GLOAM_LOCALNET_HOLDER_ENABLED: 'true',
-      GLOAM_PROOF_TIMEOUT_MS: process.env.GLOAM_PROOF_TIMEOUT_MS ?? '120000',
-      SUPABASE_URL: must(supabase.apiUrl, 'Supabase API URL'),
-      SUPABASE_PUBLISHABLE_KEY: must(supabase.publishableKey, 'Supabase publishable key'),
+    const commonServerConfig = {
+      nodeEnv: 'development',
+      apiUrl,
+      webUrl,
+      supabaseUrl: must(supabase.apiUrl, 'Supabase API URL'),
+      supabasePublishableKey: must(supabase.publishableKey, 'Supabase publishable key'),
+      proofTimeoutMs: process.env.GLOAM_PROOF_TIMEOUT_MS ?? '120000',
+      midnightNetwork: network,
+      midnightContractAddress: contractAddress,
+      midnightIndexerUrl: indexerUrl,
+      midnightIndexerWsUrl: indexerWs,
     };
+    const apiEnv = buildApiServerEnv({
+      ...commonServerConfig,
+      apiPort: String(apiPort),
+      databaseUrl: must(supabase.databaseUrl, 'Supabase database URL'),
+      sandboxIssuerEnabled: 'true',
+      providerKeyFile,
+    });
+    const webEnv = buildWebServerEnv({
+      ...commonServerConfig,
+      productProofMode: 'localnet',
+      localnetHolderEnabled: 'true',
+      midnightWallet: chainEnv.MIDNIGHT_WALLET,
+      midnightNodeUrl: chainEnv.MIDNIGHT_NODE_URL,
+      midnightProofServerUrl: chainEnv.MIDNIGHT_PROOF_SERVER_URL,
+    });
 
     phase(`Starting isolated API and web processes on ports ${apiPort} and ${webPort}.`);
     if (!existsSync(apiMain)) throw new Error('The API build did not create apps/api/dist/main.js.');
-    apiProcess = startManaged(process.execPath, [apiMain], {
-      ...sharedEnv,
-      API_PORT: String(apiPort),
-    });
+    apiProcess = startManaged(process.execPath, [apiMain], apiEnv);
     const webInvocation = pnpmInvocation([
       '--filter',
       '@gloam/web',
@@ -327,18 +380,7 @@ export async function main() {
       '--port',
       String(webPort),
     ]);
-    webProcess = startManaged(webInvocation.command, webInvocation.args, {
-      ...sharedEnv,
-      GLOAM_API_URL: apiUrl,
-      NEXT_PUBLIC_GLOAM_API_URL: apiUrl,
-      NEXT_PUBLIC_SUPABASE_URL: supabase.apiUrl,
-      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: supabase.publishableKey,
-      NEXT_PUBLIC_GLOAM_PRODUCT_PROOF_MODE: 'localnet',
-      NEXT_PUBLIC_MIDNIGHT_NETWORK: network,
-      NEXT_PUBLIC_MIDNIGHT_CONTRACT_ADDRESS: contractAddress,
-      NEXT_PUBLIC_MIDNIGHT_INDEXER_WS_URL: indexerWs,
-      NEXT_TELEMETRY_DISABLED: '1',
-    });
+    webProcess = startManaged(webInvocation.command, webInvocation.args, webEnv);
     await Promise.all([
       waitForUrl(`${apiUrl}/health`, apiProcess),
       waitForUrl(`${webUrl}/login`, webProcess),
@@ -354,10 +396,8 @@ export async function main() {
         '--project=mvp-localnet',
       ],
       {
-        ...sharedEnv,
-        GLOAM_API_URL: apiUrl,
         GLOAM_E2E_API_URL: apiUrl,
-        GLOAM_E2E_MAILPIT_URL: 'http://127.0.0.1:54324',
+        GLOAM_E2E_MAILPIT_URL: 'http://127.0.0.1:44324',
         GLOAM_E2E_MANAGED_SERVERS: '1',
         GLOAM_E2E_MVP_LOCALNET: '1',
         GLOAM_E2E_SENSITIVE: '1',
@@ -371,7 +411,7 @@ export async function main() {
   } finally {
     phase('Stopping only API and web process trees started by this harness.');
     await Promise.all([stopManaged(webProcess), stopManaged(apiProcess)]);
-    rmSync(sensitiveResultsPath, { recursive: true, force: true });
+    cleanSensitiveE2eArtifacts(root);
     if (supabaseStartedHere && process.env.GLOAM_KEEP_SUPABASE !== '1') {
       runSupabase(['stop'], { allowFailure: true });
     }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -16,11 +16,16 @@ import {
 import type { PublicVerificationRequestDTO } from '@gloam/domain';
 import { formatBrlFromMinor } from '@/lib/brl';
 import { HolderApiError, HolderRequestApiClient } from '@/lib/holder/HolderRequestApiClient';
-import { holderUrlWithoutFragment, readHolderToken } from '@/lib/holder/holderToken';
+import {
+  captureHolderToken,
+  consumeBootstrappedHolderToken,
+} from '@/lib/holder/holderToken';
 import { InjectedMidnightWalletConnector } from '@/lib/holder/InjectedMidnightWalletConnector';
-import { LocalnetHolderProofClient } from '@/lib/holder/LocalnetHolderProofClient';
-import { WalletHolderProofClient } from '@/lib/holder/WalletHolderProofClient';
-import { deriveHolderClaimKey } from '@/lib/holder/claim';
+import { preflightLocalnetHolder } from '@/lib/holder/holderPreflight';
+import {
+  clearHolderSessionReferences,
+  prepareHolderProofSession,
+} from '@/lib/holder/proofSession';
 import type {
   HolderProofClient,
   HolderProofMode,
@@ -94,7 +99,6 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
   const [message, setMessage] = useState('Opening the private verification request...');
   const [request, setRequest] = useState<PublicVerificationRequestDTO | null>(null);
   const [wallets, setWallets] = useState<WalletDescriptor[]>([]);
-  const [walletConnector] = useState(() => new InjectedMidnightWalletConnector());
   const [verifiedAt, setVerifiedAt] = useState<string | null>(null);
   const [completionRetryAvailable, setCompletionRetryAvailable] = useState(false);
   const [tokenReady, setTokenReady] = useState(false);
@@ -103,23 +107,30 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
   const apiRef = useRef<HolderRequestApiClient | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const proofClientRef = useRef<HolderProofClient | null>(null);
+  const walletConnectorRef = useRef<InjectedMidnightWalletConnector | null>(null);
+  const clearSession = useCallback(() => clearHolderSessionReferences({
+    token: tokenRef,
+    api: apiRef,
+    wallet: walletConnectorRef,
+    proof: proofClientRef,
+    abort: abortRef,
+  }), []);
 
   useLayoutEffect(() => {
     if (tokenRequestIdRef.current !== requestId) {
+      void clearSession();
       tokenRequestIdRef.current = requestId;
       tokenRef.current = undefined;
       setTokenReady(false);
     }
     if (tokenRef.current === undefined) {
-      tokenRef.current = readHolderToken(window.location.hash);
-      window.history.replaceState(
-        window.history.state,
-        '',
-        holderUrlWithoutFragment(window.location),
-      );
+      const bootstrapped = consumeBootstrappedHolderToken(window);
+      tokenRef.current = bootstrapped === undefined
+        ? captureHolderToken(window.location, window.history)
+        : bootstrapped;
     }
     setTokenReady(true);
-  }, [requestId]);
+  }, [clearSession, requestId]);
 
   useEffect(() => {
     if (!tokenReady) return;
@@ -127,6 +138,7 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
     if (!token) {
       setPhase('missing-token');
       setMessage('This page needs the private holder link created by the verifier.');
+      void clearSession();
       return;
     }
     const holderToken = token;
@@ -144,12 +156,15 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
         if (metadata.status === 'expired') {
           setPhase('expired');
           setMessage('This verification request has expired. Ask the verifier for a new link.');
+          await clearSession();
         } else if (metadata.status === 'revoked') {
           setPhase('revoked');
           setMessage('This verification request was revoked by the verifier.');
+          await clearSession();
         } else if (metadata.status === 'verified') {
           setPhase('verified');
           setMessage('This eligibility proof is already verified.');
+          await clearSession();
         } else if (metadata.claimKey !== null) {
           setPhase('indexing');
           setMessage('Checking the Midnight indexer for an earlier proof...');
@@ -160,6 +175,7 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
               setVerifiedAt(completion.verifiedAt);
               setPhase('verified');
               setMessage('Proof verified. The verifier can now see the eligibility result.');
+              await clearSession();
             } else {
               setCompletionRetryAvailable(true);
               setPhase('completion-pending');
@@ -179,24 +195,26 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
         if (!active || controller.signal.aborted) return;
         setPhase('error');
         setMessage(friendlyHolderError(error));
+        if (error instanceof HolderApiError && error.status === 401) await clearSession();
       }
     }
     void loadRequest();
 
     return () => {
       active = false;
-      controller.abort();
-      abortRef.current = null;
-      void proofClientRef.current?.dispose();
-      proofClientRef.current = null;
-      apiRef.current = null;
+      if (abortRef.current === controller) void clearSession();
+      else controller.abort();
     };
-  }, [requestId, tokenReady]);
+  }, [clearSession, requestId, tokenReady]);
 
   async function startProof(): Promise<void> {
     if (proofMode() === 'wallet') {
+      const controller = abortRef.current;
+      if (!controller || controller.signal.aborted) return;
       try {
-        const available = await walletConnector.listWallets();
+        const walletConnector = walletConnectorRef.current ?? new InjectedMidnightWalletConnector();
+        walletConnectorRef.current = walletConnector;
+        const available = await walletConnector.listWallets(controller.signal);
         if (available.length === 0) throw new Error('No Midnight wallet was found. Install or unlock a compatible wallet and try again.');
         if (available.length > 1) {
           setWallets(available);
@@ -206,6 +224,7 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
         }
         await runProof(available[0]!.id);
       } catch (error) {
+        if (controller.signal.aborted) return;
         setPhase('error');
         setMessage(friendlyHolderError(error));
       }
@@ -223,35 +242,71 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
     let userSecret: Uint8Array | null = null;
     let proofClient: HolderProofClient | null = null;
     let proofSubmitted = false;
+    let claimBound = false;
     try {
-      let wallet = null;
-      if (proofMode() === 'wallet') {
-        if (!walletId) throw new Error('Choose a wallet to continue.');
-        setPhase('proving');
-        setMessage('Connecting to the selected Midnight wallet...');
-        wallet = await walletConnector.connect(walletId);
-      }
-
-      userSecret = secureHolderSecret();
       setPhase('proving');
-      setMessage('Deriving a request-specific private claim...');
-      const claimKey = deriveHolderClaimKey(userSecret, metadata.requestScope);
-      const attestation = await api.issueSandboxAttestation(claimKey, controller.signal);
-      if (proofMode() === 'localnet') {
-        proofClient = new LocalnetHolderProofClient(userSecret);
-      } else {
-        if (!wallet) throw new Error('The selected wallet could not be connected.');
-        proofClient = new WalletHolderProofClient(wallet, userSecret);
-      }
+      const mode = proofMode();
+      if (mode === 'wallet' && !walletId) throw new Error('Choose a wallet to continue.');
+      setMessage(mode === 'wallet'
+        ? 'Checking the selected wallet and Midnight services...'
+        : 'Checking the Midnight local proof service...');
+
+      const prepared = mode === 'localnet'
+        ? await prepareHolderProofSession({
+            request: metadata,
+            preflight: () => preflightLocalnetHolder(fetch.bind(globalThis), controller.signal),
+            loadAdapter: async () => {
+              const [{ deriveHolderClaimKey }, { LocalnetHolderProofClient }] = await Promise.all([
+                import('@/lib/holder/claim'),
+                import('@/lib/holder/LocalnetHolderProofClient'),
+              ]);
+              return {
+                deriveClaimKey: deriveHolderClaimKey,
+                createClient: (_preflight: void, secret: Uint8Array) => new LocalnetHolderProofClient(secret),
+              };
+            },
+            createSecret: secureHolderSecret,
+            issueAttestation: async (claimKey) => {
+              const attestation = await api.issueSandboxAttestation(claimKey, controller.signal);
+              claimBound = true;
+              return attestation;
+            },
+          })
+        : await prepareHolderProofSession({
+            request: metadata,
+            preflight: () => {
+              const walletConnector = walletConnectorRef.current ?? new InjectedMidnightWalletConnector();
+              walletConnectorRef.current = walletConnector;
+              return walletConnector.preflight(walletId!, controller.signal);
+            },
+            loadAdapter: async () => {
+              const [{ deriveHolderClaimKey }, { WalletHolderProofClient }] = await Promise.all([
+                import('@/lib/holder/claim'),
+                import('@/lib/holder/WalletHolderProofClient'),
+              ]);
+              return {
+                deriveClaimKey: deriveHolderClaimKey,
+                createClient: (preflight, secret: Uint8Array) => new WalletHolderProofClient(preflight, secret),
+              };
+            },
+            createSecret: secureHolderSecret,
+            issueAttestation: async (claimKey) => {
+              const attestation = await api.issueSandboxAttestation(claimKey, controller.signal);
+              claimBound = true;
+              return attestation;
+            },
+          });
+      userSecret = prepared.userSecret;
+      proofClient = prepared.proofClient;
       proofClientRef.current = proofClient;
-      const proof = await proofClient.prove(metadata, attestation, {
+      const proof = await proofClient.prove(metadata, prepared.attestation, {
         signal: controller.signal,
         onProgress: (progress) => {
           setPhase('proving');
           setMessage(progress);
         },
       });
-      if (proof.claimKey !== claimKey) throw new Error('The generated proof does not match this request.');
+      if (proof.claimKey !== prepared.claimKey) throw new Error('The generated proof does not match this request.');
       proofSubmitted = true;
       setCompletionRetryAvailable(true);
       await waitForCompletion(api, controller);
@@ -262,12 +317,16 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
         setMessage(
           proofSubmitted
             ? friendlyHolderError(error)
-            : `${friendlyHolderError(error)} Ask the verifier for a new private link before trying another proof.`,
+            : claimBound
+              ? `${friendlyHolderError(error)} Ask the verifier for a new private link before trying another proof.`
+              : friendlyHolderError(error),
         );
       }
     } finally {
-      await proofClient?.dispose();
-      if (proofClientRef.current === proofClient) proofClientRef.current = null;
+      if (proofClientRef.current === proofClient) {
+        proofClientRef.current = null;
+        await proofClient?.dispose();
+      }
       userSecret?.fill(0);
     }
   }
@@ -286,6 +345,7 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
         setVerifiedAt(completion.verifiedAt);
         setPhase('verified');
         setMessage('Proof verified. The verifier can now see the eligibility result.');
+        await clearSession();
         return;
       }
       if (Date.now() >= deadline) {

@@ -14,6 +14,12 @@ import {
   type IssuedAttestation,
 } from '../../application/use-cases/issue-attestation.use-case.js';
 
+export function isDevIssuerEnabled(environment: NodeJS.ProcessEnv): boolean {
+  const localRuntime =
+    environment.NODE_ENV === 'development' || environment.NODE_ENV === 'test';
+  return localRuntime && environment.GLOAM_DEV_ISSUER_ENABLED === 'true';
+}
+
 @Controller()
 export class CredentialsController {
   constructor(
@@ -41,7 +47,7 @@ export class CredentialsController {
   async attest(
     @Body(new ZodValidationPipe(issueAttestationRequestSchema)) body: IssueAttestationRequest,
   ): Promise<AttestationResponse> {
-    if (process.env.GLOAM_DEV_ISSUER_ENABLED !== 'true') {
+    if (!isDevIssuerEnabled(process.env)) {
       throw new DevIssuerDisabledError();
     }
     const input: IssueAttestationInput = {

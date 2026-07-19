@@ -1,5 +1,8 @@
 import type { CredentialType, VerificationStatus } from '@gloam/domain';
-import type { PublicClaimSnapshot } from './public-claim-reader.port.js';
+import type {
+  PublicClaimObservedState,
+  PublicClaimSnapshot,
+} from './public-claim-reader.port.js';
 
 export interface Membership {
   readonly userId: string;
@@ -76,6 +79,7 @@ export interface VerificationRepository {
     requestId: string,
     tokenHash: Uint8Array,
     claim: PublicClaimSnapshot,
+    observedState: PublicClaimObservedState,
     verifiedAt: Date,
     nowUnixSeconds: bigint,
   ): Promise<CompleteRequestResult>;

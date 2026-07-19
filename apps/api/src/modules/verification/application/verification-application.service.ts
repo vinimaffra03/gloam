@@ -20,6 +20,7 @@ import {
   InvalidHolderTokenError,
   MembershipConflictError,
   MembershipRequiredError,
+  SandboxIssuerDisabledError,
   VerificationRequestNotFoundError,
   VerificationRequestNotPendingError,
 } from './errors.js';
@@ -43,6 +44,7 @@ export interface VerificationApplicationConfig {
   readonly providerId: number;
   readonly holderBaseUrl: string;
   readonly sandboxIncomeMinor: bigint;
+  readonly sandboxIssuerEnabled: boolean;
 }
 
 export class VerificationApplicationService {
@@ -154,6 +156,7 @@ export class VerificationApplicationService {
     holderToken: string,
     input: SandboxAttestationRequest,
   ): Promise<AttestationResponse> {
+    if (!this.config.sandboxIssuerEnabled) throw new SandboxIssuerDisabledError();
     const tokenHash = this.hashHolderToken(holderToken);
     const claimKey = ClaimKey.fromHex(input.claimKey);
     const candidate = await this.repository.findPublicByHolderToken(
@@ -243,6 +246,7 @@ export class VerificationApplicationService {
       requestId,
       tokenHash,
       readResult.claim,
+      readResult.observedState,
       verifiedAt,
       BigInt(Math.floor(verifiedAt.getTime() / 1000)),
     );

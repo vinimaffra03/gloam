@@ -54,6 +54,9 @@ export const verificationResults = privateSchema.table('verification_results', {
   credentialType: smallint('credential_type').notNull(),
   providerId: numeric('provider_id', { precision: 5, scale: 0 }).notNull(),
   validUntil: numeric('valid_until', { precision: 20, scale: 0 }).notNull(),
+  observedNetwork: text('observed_network').notNull(),
+  observedContractAddress: text('observed_contract_address').notNull(),
+  observedAt: timestamp('observed_at', { withTimezone: true }).notNull(),
   verifiedAt: timestamp('verified_at', { withTimezone: true }).notNull().defaultNow(),
 });
 

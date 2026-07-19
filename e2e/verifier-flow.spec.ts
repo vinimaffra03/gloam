@@ -43,7 +43,10 @@ test('operator creates, reviews, lists and revokes a R$6,000 request', async ({ 
   const holderUrl = new URL(holderUrlText);
   holderUrlText = '';
   expect(holderUrl.pathname).toMatch(/^\/prove\/[0-9a-f-]+$/i);
-  expect(holderUrl.hash).toMatch(/^#token=[A-Za-z0-9_-]+$/);
+  expect(
+    /^#token=[A-Za-z0-9_-]+$/.test(holderUrl.hash),
+    'The holder URL did not contain one well-formed redacted token fragment.',
+  ).toBe(true);
   expect(holderUrl.search).toBe('');
   holderUrl.hash = '';
 

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CredentialType } from '@gloam/domain';
+import { sql } from 'drizzle-orm';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PgDatabaseService } from '../modules/persistence/infrastructure/drizzle/pg-database.service.js';
@@ -9,6 +10,11 @@ import { PgVerificationRepository } from '../modules/verification/infrastructure
 
 const databaseUrl = process.env.GLOAM_DATABASE_URL;
 const describeDatabase = databaseUrl ? describe : describe.skip;
+const OBSERVED_STATE = {
+  network: 'undeployed',
+  contractAddress: 'contract-address',
+  observedAt: new Date('2026-07-16T12:04:59.000Z'),
+};
 
 describeDatabase('PgVerificationRepository integration', () => {
   const pool = new Pool({ connectionString: databaseUrl });
@@ -77,6 +83,114 @@ describeDatabase('PgVerificationRepository integration', () => {
       throw new Error('Expected the bytea length constraint to reject the request.');
     } catch (error) {
       expect((error as { cause?: { code?: string } }).cause?.code).toBe('23514');
+    }
+  });
+
+  it('provisions a least-privileged API role and requires verification provenance', async () => {
+    const role = await pool.query<{
+      rolsuper: boolean;
+      rolbypassrls: boolean;
+      rolcanlogin: boolean;
+    }>(`
+      select rolsuper, rolbypassrls, rolcanlogin
+      from pg_roles
+      where rolname = 'gloam_api'
+    `);
+    expect(role.rows).toEqual([
+      { rolsuper: false, rolbypassrls: false, rolcanlogin: false },
+    ]);
+
+    const privileges = await pool.query<{
+      private_schema_usage: boolean;
+      requests_select: boolean;
+      requests_insert: boolean;
+      requests_update: boolean;
+      requests_delete: boolean;
+      sessions_id_select: boolean;
+      sessions_user_id_select: boolean;
+      sessions_user_agent_select: boolean;
+    }>(`
+      select
+        has_schema_privilege('gloam_api', 'gloam_private', 'usage') as private_schema_usage,
+        has_table_privilege('gloam_api', 'gloam_private.verification_requests', 'select') as requests_select,
+        has_table_privilege('gloam_api', 'gloam_private.verification_requests', 'insert') as requests_insert,
+        has_table_privilege('gloam_api', 'gloam_private.verification_requests', 'update') as requests_update,
+        has_table_privilege('gloam_api', 'gloam_private.verification_requests', 'delete') as requests_delete,
+        has_column_privilege('gloam_api', 'auth.sessions', 'id', 'select') as sessions_id_select,
+        has_column_privilege('gloam_api', 'auth.sessions', 'user_id', 'select') as sessions_user_id_select,
+        has_column_privilege('gloam_api', 'auth.sessions', 'user_agent', 'select') as sessions_user_agent_select
+    `);
+    expect(privileges.rows[0]).toEqual({
+      private_schema_usage: true,
+      requests_select: true,
+      requests_insert: true,
+      requests_update: true,
+      requests_delete: false,
+      sessions_id_select: true,
+      sessions_user_id_select: true,
+      sessions_user_agent_select: false,
+    });
+
+    const boundaries = await pool.query<{
+      table_name: string;
+      force_row_level_security: boolean;
+      policy_count: string;
+    }>(`
+      select
+        c.relname as table_name,
+        c.relforcerowsecurity as force_row_level_security,
+        (select count(*) from pg_policy policy where policy.polrelid = c.oid)::text as policy_count
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'gloam_private' and c.relkind = 'r'
+      order by c.relname
+    `);
+    expect(boundaries.rows).toHaveLength(5);
+    expect(
+      boundaries.rows.every(
+        (row) => row.force_row_level_security && Number(row.policy_count) > 0,
+      ),
+    ).toBe(true);
+
+    const provenance = await pool.query<{ column_name: string; is_nullable: string }>(`
+      select column_name, is_nullable
+      from information_schema.columns
+      where table_schema = 'gloam_private'
+        and table_name = 'verification_results'
+        and column_name in ('observed_network', 'observed_contract_address', 'observed_at')
+      order by column_name
+    `);
+    expect(provenance.rows).toHaveLength(3);
+    expect(provenance.rows.every((column) => column.is_nullable === 'NO')).toBe(true);
+  });
+
+  it('validates the active production role instead of trusting the connection username', async () => {
+    const previousNodeEnvironment = process.env.NODE_ENV;
+    const previousDatabaseUrl = process.env.GLOAM_DATABASE_URL;
+    const unsafeDatabase = new PgDatabaseService();
+    let safeDatabase: PgDatabaseService | undefined;
+
+    try {
+      process.env.NODE_ENV = 'production';
+      process.env.GLOAM_DATABASE_URL = databaseUrl;
+      await expect(unsafeDatabase.onModuleInit()).rejects.toThrow(/must not/);
+      await unsafeDatabase.onApplicationShutdown();
+
+      await pool.query(`grant gloam_api to postgres`);
+      process.env.GLOAM_DATABASE_URL = `${databaseUrl}?options=${encodeURIComponent('-c role=gloam_api')}`;
+      safeDatabase = new PgDatabaseService();
+      await expect(safeDatabase.onModuleInit()).resolves.toBeUndefined();
+      await expect(
+        safeDatabase.db.execute(sql`select count(*)::text as count from gloam_private.organizations`),
+      ).resolves.toMatchObject({ rows: expect.any(Array) });
+    } finally {
+      await unsafeDatabase.onApplicationShutdown();
+      await safeDatabase?.onApplicationShutdown();
+      await pool.query(`revoke gloam_api from postgres`);
+      if (previousNodeEnvironment === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previousNodeEnvironment;
+      if (previousDatabaseUrl === undefined) delete process.env.GLOAM_DATABASE_URL;
+      else process.env.GLOAM_DATABASE_URL = previousDatabaseUrl;
     }
   });
 
@@ -171,6 +285,7 @@ describeDatabase('PgVerificationRepository integration', () => {
         created.id,
         created.tokenHash,
         publicClaim(created, claimKey),
+        OBSERVED_STATE,
         verifiedAt,
         1_800_000_000n,
       ),
@@ -183,6 +298,7 @@ describeDatabase('PgVerificationRepository integration', () => {
         created.id,
         created.tokenHash,
         publicClaim(created, claimKey),
+        OBSERVED_STATE,
         new Date('2026-07-16T12:06:00.000Z'),
         1_800_000_000n,
       ),
@@ -195,6 +311,9 @@ describeDatabase('PgVerificationRepository integration', () => {
       results: string;
       verified_events: string;
       income_columns: string;
+      observed_network: string;
+      observed_contract_address: string;
+      observed_at: Date;
     }>(
       `select
         (select count(*) from gloam_private.verification_results where request_id = $1)::text as results,
@@ -204,13 +323,22 @@ describeDatabase('PgVerificationRepository integration', () => {
           where table_schema = 'gloam_private'
             and table_name = 'verification_results'
             and column_name in ('income_minor', 'attestation', 'signature', 'holder_secret', 'holder_token'))::text
-          as income_columns`,
+          as income_columns,
+        (select observed_network from gloam_private.verification_results
+          where request_id = $1) as observed_network,
+        (select observed_contract_address from gloam_private.verification_results
+          where request_id = $1) as observed_contract_address,
+        (select observed_at from gloam_private.verification_results
+          where request_id = $1) as observed_at`,
       [created.id],
     );
     expect(persisted.rows[0]).toEqual({
       results: '1',
       verified_events: '1',
       income_columns: '0',
+      observed_network: OBSERVED_STATE.network,
+      observed_contract_address: OBSERVED_STATE.contractAddress,
+      observed_at: OBSERVED_STATE.observedAt,
     });
   });
 
@@ -230,6 +358,7 @@ describeDatabase('PgVerificationRepository integration', () => {
         created.id,
         created.tokenHash,
         mismatch,
+        OBSERVED_STATE,
         new Date(),
         1_800_000_000n,
       ),
@@ -239,6 +368,7 @@ describeDatabase('PgVerificationRepository integration', () => {
         created.id,
         new Uint8Array(32).fill(0xff),
         publicClaim(created, claimKey),
+        OBSERVED_STATE,
         new Date(),
         1_800_000_000n,
       ),
@@ -267,6 +397,7 @@ describeDatabase('PgVerificationRepository integration', () => {
         created.id,
         created.tokenHash,
         publicClaim(created, claimKey),
+        OBSERVED_STATE,
         new Date('2026-07-16T12:05:00.000Z'),
         1_800_000_000n,
       ),
@@ -284,6 +415,58 @@ describeDatabase('PgVerificationRepository integration', () => {
     );
     expect(['revoked', 'verified']).toContain(terminal.rows[0]?.status);
     expect(terminal.rows[0]?.terminal_events).toBe('1');
+  });
+
+  it('rolls back request, observed result, and event when finalization cannot commit atomically', async () => {
+    const claimKey = new Uint8Array(32).fill(0x84);
+    const created = await repository.create(makeRecord());
+    await repository.bindClaimKeyByHolderToken(
+      created.id,
+      created.tokenHash,
+      claimKey,
+      1_800_000_000n,
+    );
+    const constraint = 'verification_events_test_reject_verified';
+    await pool.query(`alter table gloam_private.verification_events
+      add constraint ${constraint}
+      check (request_id <> '${created.id}'::uuid or event_type <> 'verified')`);
+
+    try {
+      await expect(
+        repository.completeByHolderToken(
+          created.id,
+          created.tokenHash,
+          publicClaim(created, claimKey),
+          OBSERVED_STATE,
+          new Date('2026-07-16T12:05:00.000Z'),
+          1_800_000_000n,
+        ),
+      ).rejects.toBeDefined();
+
+      const persisted = await pool.query<{
+        status: string;
+        results: string;
+        verified_events: string;
+      }>(
+        `select request.status,
+          (select count(*) from gloam_private.verification_results result
+            where result.request_id = request.id)::text as results,
+          (select count(*) from gloam_private.verification_events event
+            where event.request_id = request.id and event.event_type = 'verified')::text
+            as verified_events
+         from gloam_private.verification_requests request where request.id = $1`,
+        [created.id],
+      );
+      expect(persisted.rows[0]).toEqual({
+        status: 'pending',
+        results: '0',
+        verified_events: '0',
+      });
+    } finally {
+      await pool.query(
+        `alter table gloam_private.verification_events drop constraint if exists ${constraint}`,
+      );
+    }
   });
 
   function makeRecord(overrides: Partial<VerificationRecord> = {}): VerificationRecord {

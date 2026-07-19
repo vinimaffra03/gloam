@@ -19,7 +19,7 @@ import {
 } from '@gloam/contract';
 import type { AttestationResponse, PublicVerificationRequestDTO } from '@gloam/domain';
 import { assertAttestationMatches, createHolderPrivateState, deriveHolderClaimKey } from './claim';
-import type { ConnectedWallet, HolderProofClient } from './contracts';
+import type { HolderProofClient, WalletProofPreflight } from './contracts';
 
 type GloamContract = GloamCredential.Contract<GloamPrivateState>;
 type CircuitKey = 'proveIncomeAtLeast' | 'registerProvider' | 'removeProvider';
@@ -76,7 +76,7 @@ export class WalletHolderProofClient implements HolderProofClient {
   private disposed = false;
 
   constructor(
-    private readonly wallet: ConnectedWallet,
+    private readonly preflight: WalletProofPreflight,
     private readonly userSecret: Uint8Array,
   ) {}
 
@@ -91,37 +91,21 @@ export class WalletHolderProofClient implements HolderProofClient {
     assertAttestationMatches(request, attestation, claimKey);
 
     const { networkId, contractAddress } = walletPublicConfig();
-    if (networkId !== this.wallet.networkId) throw new Error(`Switch the wallet to ${networkId} and try again.`);
+    if (networkId !== this.preflight.wallet.networkId) throw new Error(`Switch the wallet to ${networkId} and try again.`);
     setNetworkId(networkId);
 
     options.onProgress('Preparing the wallet proof session...');
-    await this.wallet.api.hintUsage([
-      'getShieldedAddresses',
-      'getConfiguration',
-      'getProvingProvider',
-      'balanceUnsealedTransaction',
-      'submitTransaction',
-    ]);
-    const [config, addresses] = await Promise.all([
-      this.wallet.api.getConfiguration(),
-      this.wallet.api.getShieldedAddresses(),
-    ]);
+    const { configuration: config, addresses, provingProvider, wallet } = this.preflight;
     if (config.networkId !== networkId) throw new Error(`Switch the wallet to ${networkId} and try again.`);
     if (!addresses.shieldedCoinPublicKey || !addresses.shieldedEncryptionPublicKey) {
       throw new Error('The wallet did not provide the required shielded public keys.');
     }
-    if (typeof this.wallet.api.getProvingProvider !== 'function') {
-      throw new Error('The wallet did not provide a compatible proving service.');
-    }
     options.signal?.throwIfAborted();
 
-    const zkBase = `${window.location.origin}/zk/credential`;
+    const zkBase = this.preflight.zkBase;
     const zkConfigProvider: ZKConfigProvider<CircuitKey> = new FetchZkConfigProvider<CircuitKey>(
       zkBase,
       fetch.bind(window),
-    );
-    const provingProvider = await this.wallet.api.getProvingProvider(
-      zkConfigProvider.asKeyMaterialProvider(),
     );
     const proofProvider = createProofProvider(provingProvider);
     const publicDataProvider = indexerPublicDataProvider(config.indexerUri, config.indexerWsUri);
@@ -133,7 +117,7 @@ export class WalletHolderProofClient implements HolderProofClient {
       getEncryptionPublicKey: () => addresses.shieldedEncryptionPublicKey as ledger.EncPublicKey,
       balanceTx: async (transaction) => {
         options.onProgress('Authorizing the transaction in the wallet...');
-        const result = await this.wallet.api.balanceUnsealedTransaction(bytesToHex(transaction.serialize()), {});
+        const result = await wallet.api.balanceUnsealedTransaction(bytesToHex(transaction.serialize()), {});
         return ledger.Transaction.deserialize(
           'signature',
           'proof',
@@ -145,7 +129,7 @@ export class WalletHolderProofClient implements HolderProofClient {
     const midnightProvider: MidnightProvider = {
       submitTx: async (transaction) => {
         options.onProgress('Submitting the proof transaction...');
-        await this.wallet.api.submitTransaction(bytesToHex(transaction.serialize()));
+        await wallet.api.submitTransaction(bytesToHex(transaction.serialize()));
         return transaction.identifiers()[0] as ledger.TransactionId;
       },
     };

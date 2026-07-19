@@ -1,7 +1,8 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import { redactSensitiveText } from './privacy.js';
 
 const supabaseOrigin = new URL(
-  process.env.GLOAM_E2E_SUPABASE_URL ?? 'http://127.0.0.1:54321',
+  process.env.GLOAM_E2E_SUPABASE_URL ?? 'http://127.0.0.1:44321',
 ).origin;
 
 const observedOrigins = new Set([
@@ -16,6 +17,7 @@ export interface RuntimeObserver {
 
 interface RuntimeObserverOptions {
   allowedConsoleErrors?: readonly RegExp[];
+  allowedHttpErrors?: readonly RegExp[];
   strictOrigins?: boolean;
 }
 
@@ -30,10 +32,10 @@ export function observeRuntime(
       message.type() === 'error' &&
       !options.allowedConsoleErrors?.some((pattern) => pattern.test(message.text()))
     ) {
-      errors.push(`console: ${message.text()}`);
+      errors.push(redactSensitiveText(`console: ${message.text()}`));
     }
   });
-  page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
+  page.on('pageerror', (error) => errors.push(redactSensitiveText(`pageerror: ${error.message}`)));
   page.on('request', (request) => {
     const url = new URL(request.url());
     const isSupabaseOtpVerification =
@@ -59,7 +61,7 @@ export function observeRuntime(
     }
     if (observedOrigins.has(origin)) {
       errors.push(
-        `requestfailed: ${request.method()} ${request.url()} (${request.failure()?.errorText ?? 'unknown'})`,
+        `requestfailed: ${request.method()} ${origin}${new URL(request.url()).pathname} (${redactSensitiveText(request.failure()?.errorText ?? 'unknown')})`,
       );
     }
   });
@@ -67,7 +69,10 @@ export function observeRuntime(
     if (response.status() < 500) return;
     const url = new URL(response.url());
     if (observedOrigins.has(url.origin)) {
-      errors.push(`http-${response.status()}: ${response.request().method()} ${url.origin}${url.pathname}`);
+      const failure = `http-${response.status()}: ${response.request().method()} ${url.origin}${url.pathname}`;
+      if (!options.allowedHttpErrors?.some((pattern) => pattern.test(failure))) {
+        errors.push(failure);
+      }
     }
   });
 

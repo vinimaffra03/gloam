@@ -20,9 +20,12 @@ and [`PRIVACY.md`](./PRIVACY.md).
 
 ### North-Star Hypothesis
 
-> A proptech verifier will pay to confirm that a renter's signed monthly BRL
-> income meets a request threshold without collecting raw income or source
-> documents.
+> Hypothesis to validate: a proptech verifier would pay to confirm that a
+> renter's signed monthly BRL income meets a request threshold without
+> collecting raw income or source documents.
+
+The local MVP validates technical feasibility and operator workflow. It does
+not yet validate customer willingness to pay or an independent pilot.
 
 ```mermaid
 flowchart LR
@@ -273,7 +276,7 @@ flowchart LR
         RawToken["raw holder token<br/>URL fragment + request header"]
     end
 
-    subgraph ProductDB["PRODUCT DATABASE: metadata only (PLANNED)"]
+    subgraph ProductDB["PRODUCT DATABASE: metadata only (CURRENT)"]
         RequestId["request ID"]
         OrgId["organization ID"]
         Expected["thresholdMinor + type + validity + providerId"]
@@ -446,7 +449,7 @@ flowchart LR
     DomainPkg["packages/domain<br/>CURRENT<br/>pure TypeScript"]
     ContractPkg["packages/contract<br/>CURRENT<br/>Compact + generated client"]
     ApiApp["apps/api<br/>CURRENT issuer + request lifecycle"]
-    WebApp["apps/web<br/>CURRENT landing/demo/portal<br/>PLANNED prove"]
+    WebApp["apps/web<br/>CURRENT landing/demo/portal/prove"]
     Scripts["scripts<br/>CURRENT localnet/preprod harness"]
 
     ContractPkg --> DomainPkg
@@ -526,7 +529,7 @@ subsequent list/detail/result responses.
 
 ## 11. Persistence Model
 
-The following schema is **CURRENT** in Sprint 2. It is intentionally narrow and
+The following schema is **CURRENT** through Sprint 3.1. It is intentionally narrow and
 stores no raw income, source documents, attestation, signature, holder secret,
 or raw holder token.
 
@@ -553,24 +556,28 @@ erDiagram
     VERIFICATION_REQUESTS {
         uuid id PK
         uuid organization_id FK
-        text credential_type
-        text threshold_minor
-        text request_scope_hex
-        text expected_claim_key
-        text token_hash
-        text provider_id
-        timestamptz valid_until
+        uuid created_by FK
+        smallint credential_type
+        numeric threshold_minor
+        bytea request_scope
+        bytea token_hash
+        bytea claim_key
+        numeric provider_id
+        numeric valid_until
         text status
         timestamptz created_at
     }
 
     VERIFICATION_RESULTS {
         uuid request_id PK
-        text claim_key
-        text threshold_minor
-        text credential_type
-        text provider_id
-        timestamptz valid_until
+        bytea claim_key
+        numeric threshold_minor
+        smallint credential_type
+        numeric provider_id
+        numeric valid_until
+        text observed_network
+        text observed_contract_address
+        timestamptz observed_at
         timestamptz verified_at
     }
 
@@ -578,7 +585,7 @@ erDiagram
         uuid id PK
         uuid request_id FK
         text event_type
-        uuid actor_id
+        uuid actor_user_id
         timestamptz created_at
     }
 ```
@@ -682,7 +689,7 @@ flowchart LR
 |---|---|---|
 | Contract V1.1 and domain | **CURRENT**, complete | Compiled tests + localnet exact read |
 | Issuer signing service | **CURRENT**, demo boundary | Four-field signing parity tests |
-| Landing, `/demo`, verifier portal, and `/prove` | **CURRENT**, green | 89 web tests + rendered QA |
+| Landing, `/demo`, verifier portal, and `/prove` | **CURRENT**, green | 115 web tests + rendered QA |
 | Organization/auth/request persistence | **CURRENT**, Sprint 2 | Local Supabase migrations + isolation tests |
 | Verifier portal | **CURRENT**, Sprint 2 | Invited operator creates/revokes/reads requests |
 | Holder link and product proof client | **CURRENT**, Sprint 3 | Fragment token + real localnet flow E2E |
@@ -697,11 +704,11 @@ flowchart TD
     Product["One invited proptech operator<br/>creates three synthetic requests"]
     Holder["Holder opens a one-time link<br/>without an account"]
     Privacy["No raw income, documents, signature, or secret;<br/>raw token only in one-time creation response"]
-    Proof["Mock and localnet full flow pass"]
+    Proof["Mock demo green;<br/>product localnet journey green"]
     Server["API independently reads and accepts<br/>exact Midnight public claim"]
     Security["Expiry, revocation, replay, token,<br/>and organization isolation pass"]
-    UX["Desktop/mobile/accessibility QA passes"]
-    Done(["MVP mock/localnet complete"])
+    UX["Desktop/mobile basic semantic,<br/>keyboard and overflow checks pass"]
+    Done(["Technical MVP mock/localnet complete;<br/>market validation pending"])
 
     Product --> Holder --> Privacy --> Proof --> Server --> Security --> UX --> Done
 ```
@@ -719,7 +726,7 @@ flowchart LR
     What["WHAT<br/>Request-scoped proof of<br/>monthly BRL income threshold"]
     How["HOW<br/>Issuer signature + Compact ZK<br/>+ API-owned exact chain read"]
     Guard["GUARDRAILS<br/>Data minimization, exact metadata,<br/>expiry, revocation, replay, isolation"]
-    Measure["SUCCESS<br/>Three synthetic requests completed<br/>without technical intervention"]
+    Measure["SUCCESS<br/>Three requests created; one real proof verified<br/>without technical intervention"]
 
     Why --> Who --> What --> How --> Guard --> Measure
 ```

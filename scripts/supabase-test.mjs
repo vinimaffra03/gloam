@@ -1,9 +1,15 @@
-import { readSupabaseEnv, runPnpm, runSupabase } from './supabase-env.mjs';
+import {
+  buildSharedWorkspacePackages,
+  readSupabaseEnv,
+  runPnpm,
+  runSupabase,
+} from './supabase-env.mjs';
 
 const initialStatus = runSupabase(['status', '-o', 'json'], { capture: true, allowFailure: true });
 const startedHere = initialStatus.status !== 0;
 
 try {
+  buildSharedWorkspacePackages();
   if (startedHere) runSupabase(['start']);
   runSupabase(['db', 'reset', '--local']);
   runPnpm(['supabase:seed-pilot']);

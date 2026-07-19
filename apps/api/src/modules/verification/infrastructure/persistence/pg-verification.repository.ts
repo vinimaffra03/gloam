@@ -13,7 +13,10 @@ import {
   verificationRequests,
   verificationResults,
 } from '../../../persistence/infrastructure/drizzle/schema.js';
-import type { PublicClaimSnapshot } from '../../application/ports/public-claim-reader.port.js';
+import type {
+  PublicClaimObservedState,
+  PublicClaimSnapshot,
+} from '../../application/ports/public-claim-reader.port.js';
 import type {
   BindClaimKeyResult,
   CompleteRequestResult,
@@ -334,6 +337,7 @@ export class PgVerificationRepository implements VerificationRepository {
     requestId: string,
     tokenHash: Uint8Array,
     claim: PublicClaimSnapshot,
+    observedState: PublicClaimObservedState,
     verifiedAt: Date,
     nowUnixSeconds: bigint,
   ): Promise<CompleteRequestResult> {
@@ -383,6 +387,9 @@ export class PgVerificationRepository implements VerificationRepository {
         credentialType: claim.credentialType,
         providerId: String(claim.providerId),
         validUntil: claim.validUntil.toString(),
+        observedNetwork: observedState.network,
+        observedContractAddress: observedState.contractAddress,
+        observedAt: observedState.observedAt,
         verifiedAt,
       });
       await transaction.insert(verificationEvents).values({

@@ -3,14 +3,21 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { midnightWalletInvocation } from './midnight-wallet-cli.mjs';
+import { buildApiServerEnv, discoverLocalSupabaseEnv } from './e2e-server-env.mjs';
+import { minimalChildEnv } from './process-env.mjs';
+import { submitWithReplayCheck } from './replay-check.mjs';
+import { redactWitnessOutput, safeWitnessFailureOutput } from './witness-redaction.mjs';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const scriptPath = fileURLToPath(import.meta.url);
+const root = join(dirname(scriptPath), '..');
 const contractDir = join(root, 'packages', 'contract');
 const apiMain = join(root, 'apps', 'api', 'dist', 'main.js');
 const envFile = join(root, '.env.local');
 const defaultSecretFile = join(homedir(), '.midnight', 'gloam-user-secret.hex');
+let activeWitnessEnv = {};
 
 function capOutput(text, max = 1600) {
   const value = (text ?? '').trim();
@@ -56,19 +63,13 @@ async function waitForHealth(baseUrl) {
   return false;
 }
 
-function npxInvocation() {
-  const npxCli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npx-cli.js');
-  if (existsSync(npxCli)) return { command: process.execPath, prefix: [npxCli] };
-  return { command: 'npx', prefix: [] };
-}
-
 function runMidnight(args, env) {
-  const { command, prefix } = npxInvocation();
+  const invocation = midnightWalletInvocation(args);
   const configuredTimeout = Number(process.env.GLOAM_PROOF_TIMEOUT_MS ?? '120000');
   const timeoutMs = Number.isFinite(configuredTimeout) && configuredTimeout > 0 ? configuredTimeout : 120_000;
-  const child = spawnSync(command, [...prefix, '-y', 'midnight-wallet-cli@latest', ...args], {
+  const child = spawnSync(invocation.command, invocation.args, {
     cwd: contractDir,
-    env: { ...process.env, ...env },
+    env: minimalChildEnv(env),
     encoding: 'utf8',
     timeout: timeoutMs,
     killSignal: 'SIGKILL',
@@ -76,23 +77,24 @@ function runMidnight(args, env) {
 
   if (child.error) {
     if (child.error.code === 'ETIMEDOUT') {
+      const safeOutput = safeWitnessFailureOutput(child.stdout, child.stderr, env);
       throw new Error(
         [
           `midnight-wallet-cli timed out after ${Math.round(timeoutMs / 1000)}s`,
           'Check Docker localnet, indexer, proof server, wallet CLI, and the deployed Contract V1.1.',
-          capOutput(child.stdout),
-          capOutput(child.stderr),
+          capOutput(safeOutput),
         ]
           .filter(Boolean)
           .join('\n'),
       );
     }
-    throw child.error;
+    throw new Error(redactWitnessOutput(child.error.message, env));
   }
 
   if (child.status !== 0) {
+    const safeOutput = safeWitnessFailureOutput(child.stdout, child.stderr, env);
     throw new Error(
-      [`midnight-wallet-cli exited with ${child.status}`, capOutput(child.stdout), capOutput(child.stderr)]
+      [`midnight-wallet-cli exited with ${child.status}`, capOutput(safeOutput)]
         .filter(Boolean)
         .join('\n'),
     );
@@ -100,15 +102,49 @@ function runMidnight(args, env) {
   return child.stdout.trim();
 }
 
-function parseLastJson(output) {
-  const lines = output
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    if (lines[index].startsWith('{')) return JSON.parse(lines[index]);
+function normalizePublicValue(value) {
+  if (typeof value === 'bigint') return value.toString();
+  if (value instanceof Uint8Array) return Buffer.from(value).toString('hex');
+  if (Array.isArray(value)) return value.map(normalizePublicValue);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, item]) => [key, normalizePublicValue(item)]),
+    );
   }
-  throw new Error(`No JSON object found in CLI output: ${capOutput(output)}`);
+  return value;
+}
+
+async function readTypedLedgerSnapshot(readClient, contractAddress, claimKey, bytesToHex) {
+  const ledger = await readClient.readLedger(contractAddress);
+  if (ledger === null) throw new Error('Typed verifier read did not find the deployed contract');
+
+  const providers = Array.from(ledger.providers, ([providerId, publicKey]) => [
+    providerId.toString(),
+    normalizePublicValue(publicKey),
+  ]).sort(([left], [right]) => left.localeCompare(right));
+  const provenClaims = Array.from(ledger.provenClaims, ([key, claim]) => [
+    bytesToHex(key),
+    normalizePublicValue(claim),
+  ]).sort(([left], [right]) => left.localeCompare(right));
+  const usedNullifiers = Array.from(ledger.usedNullifiers, (nullifier) => bytesToHex(nullifier)).sort();
+  const targetClaim = ledger.provenClaims.member(claimKey)
+    ? normalizePublicValue(ledger.provenClaims.lookup(claimKey))
+    : null;
+
+  return {
+    employerAdmin: normalizePublicValue(ledger.employerAdmin),
+    providers,
+    provenClaims,
+    usedNullifiers,
+    counts: {
+      providers: ledger.providers.size().toString(),
+      provenClaims: ledger.provenClaims.size().toString(),
+      usedNullifiers: ledger.usedNullifiers.size().toString(),
+    },
+    targetClaim,
+  };
 }
 
 async function ensureApi(baseUrl, env) {
@@ -121,7 +157,7 @@ async function ensureApi(baseUrl, env) {
 
   const child = spawn(process.execPath, [apiMain], {
     cwd: root,
-    env: { ...process.env, ...env },
+    env: minimalChildEnv(env),
     stdio: ['ignore', 'ignore', 'ignore'],
   });
   if (!(await waitForHealth(baseUrl))) {
@@ -181,12 +217,21 @@ async function main() {
     pathToFileURL(distIndex).href
   );
   const claimIdentity = deriveClaimIdentity(userSecret, requestScope);
+  const supabase = discoverLocalSupabaseEnv(process.env);
 
-  const apiProcess = await ensureApi(apiUrl, {
-    API_PORT: apiPort,
-    PROVIDER_KEY_FILE: providerKeyFile,
-    GLOAM_DEV_ISSUER_ENABLED: 'true',
-  });
+  const apiProcess = await ensureApi(
+    apiUrl,
+    buildApiServerEnv({
+      nodeEnv: 'development',
+      apiPort,
+      databaseUrl: must(supabase.databaseUrl, 'Supabase database URL'),
+      webUrl: apiUrl,
+      supabaseUrl: must(supabase.apiUrl, 'Supabase API URL'),
+      supabasePublishableKey: must(supabase.publishableKey, 'Supabase publishable key'),
+      providerKeyFile,
+      devIssuerEnabled: 'true',
+    }),
+  );
   try {
     const attestation = await postJson(`${apiUrl}/attest`, {
       incomeMinor: incomeMinor.toString(),
@@ -196,12 +241,11 @@ async function main() {
       providerId: 1,
     });
 
-    const callOutput = runMidnight(
-      [
+    const callArgs = [
         'contract',
         'call',
         '--managed',
-        'src\\managed\\credential',
+        'src/managed/credential',
         '--wallet',
         wallet,
         '--network',
@@ -216,43 +260,45 @@ async function main() {
           thresholdMinor: `${thresholdMinor}n`,
         }),
         '--json',
-      ],
+      ];
+    const witnessEnv = {
+      GLOAM_USER_SECRET_HEX: secretHex,
+      GLOAM_ATTESTED_INCOME_MINOR: attestation.incomeMinor,
+      GLOAM_ATTESTATION_CREDENTIAL_TYPE: '1',
+      GLOAM_ATTESTATION_VALID_UNTIL: attestation.validUntil,
+      GLOAM_ATTESTATION_PROVIDER_ID: String(attestation.providerId),
+      GLOAM_ATTESTATION_ANN_X: attestation.signature.announcement.x,
+      GLOAM_ATTESTATION_ANN_Y: attestation.signature.announcement.y,
+      GLOAM_ATTESTATION_RESPONSE: attestation.signature.response,
+    };
+    activeWitnessEnv = witnessEnv;
+    const readClient = new GloamReadClient({ indexerUri, indexerWsUri, network });
+    const { replayError, beforeState, afterState } = await submitWithReplayCheck(
+      runMidnight,
+      callArgs,
+      witnessEnv,
       {
-        GLOAM_USER_SECRET_HEX: secretHex,
-        GLOAM_ATTESTED_INCOME_MINOR: attestation.incomeMinor,
-        GLOAM_ATTESTATION_CREDENTIAL_TYPE: '1',
-        GLOAM_ATTESTATION_VALID_UNTIL: attestation.validUntil,
-        GLOAM_ATTESTATION_PROVIDER_ID: String(attestation.providerId),
-        GLOAM_ATTESTATION_ANN_X: attestation.signature.announcement.x,
-        GLOAM_ATTESTATION_ANN_Y: attestation.signature.announcement.y,
-        GLOAM_ATTESTATION_RESPONSE: attestation.signature.response,
+        readState: () =>
+          readTypedLedgerSnapshot(
+            readClient,
+            contractAddress,
+            claimIdentity.claimKey,
+            bytesToHex,
+          ),
       },
     );
+    console.error(`[localnet-e2e] replay rejected by contract: ${replayError}`);
 
-    const stateOutput = runMidnight(
-      [
-        'contract',
-        'state',
-        '--managed',
-        'src\\managed\\credential',
-        '--wallet',
-        wallet,
-        '--network',
-        network,
-        '--address',
-        contractAddress,
-        '--json',
-      ],
-      {},
-    );
-
-    const readClient = new GloamReadClient({ indexerUri, indexerWsUri, network });
-    const claim = await readClient.readClaim(contractAddress, claimIdentity.claimKeyHex);
+    const claim = afterState.targetClaim;
     if (claim === null) throw new Error(`Typed verifier read did not find ${claimIdentity.claimKeyHex}`);
-    if (claim.thresholdMinor !== thresholdMinor) {
+    if (BigInt(claim.thresholdMinor) !== thresholdMinor) {
       throw new Error(`Typed verifier threshold ${claim.thresholdMinor} did not equal ${thresholdMinor}`);
     }
-    if (claim.credentialType !== 1n || claim.validUntil !== validUntil || claim.providerId !== 1n) {
+    if (
+      BigInt(claim.credentialType) !== 1n ||
+      BigInt(claim.validUntil) !== validUntil ||
+      BigInt(claim.providerId) !== 1n
+    ) {
       throw new Error('Typed verifier metadata did not match type, validity, and provider expectations');
     }
 
@@ -270,8 +316,10 @@ async function main() {
           thresholdMinor: thresholdMinor.toString(),
           validUntil: validUntil.toString(),
           providerId: attestation.providerId,
-          call: parseLastJson(callOutput),
-          state: parseLastJson(stateOutput),
+          replayRejected: true,
+          replayAssertion: replayError,
+          typedLedgerBeforeReplay: beforeState,
+          typedLedgerAfterReplay: afterState,
         },
         null,
         2,
@@ -282,7 +330,13 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
-});
+const isMain =
+  process.argv[1] && resolve(process.argv[1]).toLowerCase() === resolve(scriptPath).toLowerCase();
+if (isMain) {
+  main().catch((error) => {
+    console.error(
+      redactWitnessOutput(error instanceof Error ? error.message : String(error), activeWitnessEnv),
+    );
+    process.exitCode = 1;
+  });
+}

@@ -6,9 +6,16 @@ export interface PublicClaimSnapshot {
   readonly providerId: number;
 }
 
+export interface PublicClaimObservedState {
+  readonly network: string;
+  readonly contractAddress: string;
+  readonly observedAt: Date;
+}
+
 export interface PublicClaimReadResult {
   readonly claim: PublicClaimSnapshot | null;
   readonly providerRegistered: boolean;
+  readonly observedState: PublicClaimObservedState;
 }
 
 export interface PublicClaimReader {

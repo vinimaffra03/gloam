@@ -34,10 +34,19 @@ describe('Sprint 2 verifier portal guardrails', () => {
     const middleware = source('middleware.ts');
     const verifierLayout = source('app/verifier/layout.tsx');
     const actions = source('app/verifier/actions.ts');
-    expect(middleware).toContain("matcher: ['/verifier/:path*']");
+    expect(middleware).toContain("'/((?!_next/static|_next/image|favicon.svg).*)'");
     expect(middleware).toContain('getClaims');
     expect(verifierLayout).toContain('requireVerifierSession');
     expect(actions).toContain('requireVerifierSession');
+  });
+
+  it('sets nonce-based browser security headers on application responses', () => {
+    const middleware = source('middleware.ts');
+    expect(middleware).toContain('Content-Security-Policy');
+    expect(middleware).toContain("frame-ancestors 'none'");
+    expect(middleware).toContain('X-Content-Type-Options');
+    expect(middleware).toContain('Referrer-Policy');
+    expect(middleware).toContain('x-nonce');
   });
 
   it('keeps the login response generic and prevents automatic signup', () => {

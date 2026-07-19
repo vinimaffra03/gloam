@@ -1,5 +1,5 @@
 import type { GloamClientConfig, GloamReadClient } from '@gloam/contract';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MidnightPublicClaimReaderAdapter } from '../modules/verification/infrastructure/midnight/midnight-public-claim-reader.adapter.js';
 
 const CLAIM_KEY = new Uint8Array(32).fill(0x51);
@@ -9,6 +9,7 @@ class TestReader extends MidnightPublicClaimReaderAdapter {
     private readonly environment: NodeJS.ProcessEnv,
     private readonly client: Pick<GloamReadClient, 'readLedger'>,
     private readonly onConfig: (config: GloamClientConfig) => void = () => undefined,
+    private readonly observedAt = new Date('2026-07-19T12:00:00.000Z'),
   ) {
     super();
   }
@@ -21,6 +22,10 @@ class TestReader extends MidnightPublicClaimReaderAdapter {
     this.onConfig(config);
     return this.client;
   }
+
+  protected override now(): Date {
+    return this.observedAt;
+  }
 }
 
 function env(): NodeJS.ProcessEnv {
@@ -32,6 +37,8 @@ function env(): NodeJS.ProcessEnv {
 }
 
 describe('MidnightPublicClaimReaderAdapter', () => {
+  afterEach(() => vi.useRealTimers());
+
   it('reads one exact claim and independently checks provider registration', async () => {
     const readLedger = vi.fn(async () => ({
       providers: { member: vi.fn((providerId: bigint) => providerId === 1n) },
@@ -50,6 +57,11 @@ describe('MidnightPublicClaimReaderAdapter', () => {
 
     await expect(reader.readClaim(CLAIM_KEY, 1)).resolves.toEqual({
       providerRegistered: true,
+      observedState: {
+        network: 'undeployed',
+        contractAddress: 'contract-address',
+        observedAt: new Date('2026-07-19T12:00:00.000Z'),
+      },
       claim: {
         claimKey: CLAIM_KEY,
         thresholdMinor: 600000n,
@@ -75,8 +87,84 @@ describe('MidnightPublicClaimReaderAdapter', () => {
     });
     await expect(reader.readClaim(CLAIM_KEY, 1)).resolves.toEqual({
       providerRegistered: true,
+      observedState: {
+        network: 'undeployed',
+        contractAddress: 'contract-address',
+        observedAt: new Date('2026-07-19T12:00:00.000Z'),
+      },
       claim: null,
     });
+  });
+
+  it('caches the configured client and deduplicates concurrent reads of the same claim', async () => {
+    let resolveLedger: ((value: unknown) => void) | undefined;
+    const ledger = {
+      providers: { member: () => true },
+      provenClaims: { member: () => false, lookup: vi.fn() },
+    };
+    const readLedger = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveLedger = resolve;
+          }),
+      )
+      .mockResolvedValue(ledger);
+    const onConfig = vi.fn();
+    const reader = new TestReader(env(), { readLedger } as never, onConfig);
+
+    const first = reader.readClaim(CLAIM_KEY, 1);
+    const second = reader.readClaim(CLAIM_KEY, 1);
+    await vi.waitFor(() => expect(readLedger).toHaveBeenCalledOnce());
+    resolveLedger?.(ledger);
+    await expect(Promise.all([first, second])).resolves.toHaveLength(2);
+    expect(onConfig).toHaveBeenCalledOnce();
+
+    await reader.readClaim(CLAIM_KEY, 1);
+    expect(readLedger).toHaveBeenCalledTimes(2);
+    expect(onConfig).toHaveBeenCalledOnce();
+  });
+
+  it('keeps timed-out work deduplicated until the underlying read settles', async () => {
+    vi.useFakeTimers();
+    const availableLedger = {
+      providers: { member: () => true },
+      provenClaims: { member: () => false, lookup: vi.fn() },
+    };
+    let resolveFirstRead: ((value: typeof availableLedger) => void) | undefined;
+    const readLedger = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirstRead = resolve;
+          }),
+      )
+      .mockResolvedValue(availableLedger);
+    const reader = new TestReader(env(), {
+      readLedger: readLedger as never,
+    });
+
+    const pending = reader.readClaim(CLAIM_KEY, 1);
+    const rejection = expect(pending).rejects.toMatchObject({ code: 'CHAIN_READ_UNAVAILABLE' });
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await rejection;
+
+    const retryWhileUnderlyingReadIsPending = reader.readClaim(CLAIM_KEY, 1);
+    const retryRejection = expect(retryWhileUnderlyingReadIsPending).rejects.toMatchObject({
+      code: 'CHAIN_READ_UNAVAILABLE',
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await retryRejection;
+    expect(readLedger).toHaveBeenCalledOnce();
+
+    resolveFirstRead?.(availableLedger);
+    await vi.runAllTimersAsync();
+    await reader.readClaim(CLAIM_KEY, 1);
+    expect(readLedger).toHaveBeenCalledTimes(2);
   });
 
   it('fails on missing contract state or server-side configuration', async () => {

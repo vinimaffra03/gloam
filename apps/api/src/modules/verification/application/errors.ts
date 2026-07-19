@@ -56,3 +56,9 @@ export class ChainReadUnavailableError extends VerificationApplicationError {
     super('CHAIN_READ_UNAVAILABLE', 'The public claim cannot be read right now.', 503);
   }
 }
+
+export class SandboxIssuerDisabledError extends VerificationApplicationError {
+  constructor() {
+    super('SANDBOX_ISSUER_DISABLED', 'The synthetic sandbox issuer is disabled.', 404);
+  }
+}

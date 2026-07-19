@@ -12,8 +12,8 @@ The run covered invitation-only login, real Mailpit magic links, request lifecyc
 |---|---|
 | Web | `http://127.0.0.1:3113` |
 | API | `http://127.0.0.1:3001` |
-| Supabase API | `http://127.0.0.1:54321` |
-| Mailpit | `http://127.0.0.1:54324` |
+| Supabase API | `http://127.0.0.1:44321` |
+| Mailpit | `http://127.0.0.1:44324` |
 
 The database must be reset and the `operator@gloam.local` pilot user seeded before Playwright starts. The suite is deliberately serial because desktop and mobile both mutate the same pilot organization. The bootstrap project follows one Mailpit magic link and stores its local browser state for both viewport projects, avoiding local email-rate-limit coupling. Retries are disabled so a failed mutation is never silently replayed.
 

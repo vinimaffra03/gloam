@@ -33,11 +33,16 @@ describe('Sprint 3 product holder source boundaries', () => {
 
   it('removes the token fragment and keeps the API token out of URLs and storage', () => {
     const flow = source('features/product-holder/ProductHolderFlow.tsx');
+    const layout = source('app/layout.tsx');
     const api = source('lib/holder/HolderRequestApiClient.ts');
-    expect(flow).toContain('history.replaceState');
+    expect(layout).toContain('HOLDER_TOKEN_BOOTSTRAP_SCRIPT');
+    expect(layout).toContain('await headers()');
+    expect(layout).toContain('nonce={nonce}');
+    expect(layout).toContain('dangerouslySetInnerHTML');
+    expect(layout).toContain('suppressHydrationWarning');
+    expect(flow).toContain('consumeBootstrappedHolderToken');
+    expect(flow).toContain('captureHolderToken');
     expect(flow).toContain('useLayoutEffect');
-    expect(flow).toContain('readHolderToken');
-    expect(flow.indexOf('history.replaceState')).toBeLessThan(flow.indexOf('new HolderRequestApiClient'));
     expect(api).toContain('Authorization: `Holder ${this.token}`');
     expect(api).not.toMatch(/[?&]token=|localStorage|sessionStorage|cookie/i);
   });
@@ -58,7 +63,9 @@ describe('Sprint 3 product holder source boundaries', () => {
     expect(flow).toContain('aria-live="polite"');
     expect(flow).toContain('role="alert"');
     expect(flow).toContain('Choose a wallet');
-    expect(flow).toContain('proofClient?.dispose()');
+    expect(flow).toContain('clearHolderSessionReferences');
+    expect(flow.match(/await clearSession\(\)/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
+    expect(flow).toContain('if (abortRef.current === controller) void clearSession()');
     expect(flow).toContain('userSecret?.fill(0)');
     expect(flow).toContain('Check verification again');
     expect(flow).toMatch(/Verified|expired|revoked/);
@@ -74,12 +81,16 @@ describe('Sprint 3 product holder source boundaries', () => {
     expect(flow).toContain('An earlier proof is still waiting for the Midnight indexer');
   });
 
-  it('connects the wallet before creating private proof material and caps local CLI time', () => {
+  it('preflights the wallet before creating private proof material and caps local CLI time', () => {
     const flow = source('features/product-holder/ProductHolderFlow.tsx');
     const localProof = source('lib/holder/server/localnetProductProof.ts');
-    expect(flow.indexOf('walletConnector.connect(walletId)')).toBeLessThan(
-      flow.indexOf('userSecret = secureHolderSecret()'),
+    const proofSession = source('lib/holder/proofSession.ts');
+    expect(flow).toContain('return walletConnector.preflight(walletId!, controller.signal)');
+    expect(proofSession.indexOf('await options.preflight()')).toBeLessThan(
+      proofSession.indexOf('options.createSecret()'),
     );
+    expect(flow).toContain("import('@/lib/holder/WalletHolderProofClient')");
+    expect(flow).not.toContain("import { WalletHolderProofClient }");
     expect(localProof).toContain('MAX_TIMEOUT_MS');
     expect(localProof).toContain('Math.min(parsed, MAX_TIMEOUT_MS)');
   });

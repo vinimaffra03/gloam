@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { activateWithKeyboard } from './browser.js';
 import { currentMessageIds, waitForMagicLink } from './mailpit.js';
+import { navigateToPrivateUrl } from './privacy.js';
 
 export const operatorEmail = 'operator@gloam.local';
 
@@ -27,19 +28,20 @@ export async function loginAsOperator(page: Page): Promise<void> {
   const previousIds = await requestMagicLink(page, operatorEmail);
   const magicLink = await waitForMagicLink(operatorEmail, previousIds);
   const requestedOrigin = new URL(page.url()).origin;
-  const configuredOrigin = new URL(process.env.GLOAM_E2E_WEB_URL ?? 'http://127.0.0.1:3113').origin;
 
-  if (configuredOrigin === 'http://127.0.0.1:3113') {
-    await page.goto(magicLink);
-  } else {
-    const verification = await page.request.get(magicLink, { maxRedirects: 0 });
-    const location = verification.headers().location;
-    if (!location) throw new Error('The local auth server did not return a magic-link redirect.');
-    const callback = new URL(location, magicLink);
-    callback.protocol = new URL(requestedOrigin).protocol;
-    callback.host = new URL(requestedOrigin).host;
-    await page.goto(callback.toString());
+  let verification;
+  try {
+    verification = await page.request.get(magicLink, { maxRedirects: 0 });
+  } catch {
+    throw new Error('The local auth server did not accept the redacted magic link.');
   }
+  const location = verification.headers().location;
+  if (!location) throw new Error('The local auth server did not return a magic-link redirect.');
+  const callback = new URL(location, magicLink);
+  const canonicalOrigin = new URL(requestedOrigin);
+  callback.protocol = canonicalOrigin.protocol;
+  callback.host = canonicalOrigin.host;
+  await navigateToPrivateUrl(page, callback.toString(), 'Auth callback');
   await page.waitForURL(/\/verifier(?:\/|$)/);
   await expect(page.getByRole('heading', { name: /verification requests|verifier/i }).first()).toBeVisible();
 }

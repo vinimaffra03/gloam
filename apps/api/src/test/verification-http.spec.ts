@@ -4,11 +4,13 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AUTH_TOKEN_VERIFIER } from '../modules/auth/application/ports/auth-token-verifier.port.js';
+import { AUTH_SESSION_LIVENESS } from '../modules/auth/application/ports/auth-session-liveness.port.js';
 import { SupabaseAuthGuard } from '../modules/auth/presentation/http/supabase-auth.guard.js';
 import { VerificationApplicationService } from '../modules/verification/application/verification-application.service.js';
 import {
   ChainReadUnavailableError,
   ClaimNotAcceptedError,
+  SandboxIssuerDisabledError,
 } from '../modules/verification/application/errors.js';
 import { PublicVerificationController } from '../modules/verification/presentation/http/public-verification.controller.js';
 import { VerificationController } from '../modules/verification/presentation/http/verification.controller.js';
@@ -75,9 +77,14 @@ describe('verification HTTP routes', () => {
           useValue: {
             verify: async () => ({
                 userId: USER_ID,
+                sessionId: '40000000-0000-4000-8000-000000000004',
                 email: 'operator@gloam.local',
             }),
           },
+        },
+        {
+          provide: AUTH_SESSION_LIVENESS,
+          useValue: { requireActiveSession: async () => undefined },
         },
         SupabaseAuthGuard,
       ],
@@ -93,7 +100,11 @@ describe('verification HTTP routes', () => {
     await request(app.getHttpServer())
       .get('/v1/me')
       .set('Authorization', 'Bearer signed-jwt')
-      .expect(200);
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body).not.toHaveProperty('sessionId');
+        expect(body.user).not.toHaveProperty('sessionId');
+      });
     await request(app.getHttpServer())
       .post('/v1/verification-requests')
       .set('Authorization', 'Bearer signed-jwt')
@@ -158,5 +169,21 @@ describe('verification HTTP routes', () => {
       .send({})
       .expect(503)
       .expect(({ body }) => expect(body).toMatchObject({ code: 'CHAIN_READ_UNAVAILABLE' }));
+  });
+
+  it('returns a friendly 404 when the synthetic sandbox issuer is disabled', async () => {
+    service.issueSandboxAttestation.mockRejectedValueOnce(new SandboxIssuerDisabledError());
+
+    await request(app.getHttpServer())
+      .post(`/v1/public/verification-requests/${REQUEST_ID}/sandbox-attestation`)
+      .set('Authorization', `Holder ${TOKEN}`)
+      .send({ claimKey: CLAIM_KEY })
+      .expect(404)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({
+          code: 'SANDBOX_ISSUER_DISABLED',
+          message: 'The synthetic sandbox issuer is disabled.',
+        }),
+      );
   });
 });

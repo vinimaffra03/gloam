@@ -1,4 +1,4 @@
-const mailpitUrl = process.env.GLOAM_E2E_MAILPIT_URL ?? 'http://127.0.0.1:54324';
+const mailpitUrl = process.env.GLOAM_E2E_MAILPIT_URL ?? 'http://127.0.0.1:44324';
 
 type JsonObject = Record<string, unknown>;
 
@@ -74,7 +74,7 @@ function confirmationUrl(payload: unknown): string | undefined {
         const url = new URL(candidate);
         return (
           (url.hostname === '127.0.0.1' || url.hostname === 'localhost') &&
-          (url.port === '54321' || url.port === '3113')
+          (url.port === '44321' || url.port === '3113')
         );
       } catch {
         return false;

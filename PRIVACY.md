@@ -73,6 +73,16 @@ comparison and an atomic public-result/event/`verified` transition. The MVP does
 not claim attestation-level revocation; request revocation and the public
 provider registry are the supported controls.
 
+The Ana sandbox endpoint is available only with an explicit development/test
+flag and is always disabled in non-development runtimes. A holder token is not
+real issuer authentication: production issuance still requires a separate,
+authenticated payroll/employer boundary.
+
+Accepted verification results store only public observation provenance:
+Midnight network, contract address, and application observation time. This is
+not a chain block timestamp or finality assertion. Chain reads are time-bounded;
+timeouts fail closed and never turn a request into `verified`.
+
 ## Trust And Limits
 
 - The issuer is trusted to attest real income. ZK proves a statement about the
@@ -96,3 +106,8 @@ authentication, private request persistence, memory-only holder state, and
 API-owned chain confirmation are implemented and localnet-tested. The dev-only
 localnet prover refuses non-`undeployed` networks. Hosted Supabase, public
 preprod, and Lace live remain blocked/unverified.
+
+Playwright traces, videos, automatic failure screenshots, auth storage, private
+URLs, and raw authorization values are disabled, deleted, or sanitized by the
+E2E harness. Explicit QA screenshots are taken only after the one-time holder
+link has left the rendered verifier page.

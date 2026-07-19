@@ -21,6 +21,9 @@ interface SupabaseAuthConfig {
   readonly publishableKey: string | undefined;
 }
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 export class SupabaseAuthTokenVerifierAdapter implements AuthTokenVerifier {
   private client: SupabaseClaimsClient | undefined;
 
@@ -48,9 +51,9 @@ export class SupabaseAuthTokenVerifierAdapter implements AuthTokenVerifier {
       result.error ||
       !claims ||
       typeof claims.sub !== 'string' ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-        claims.sub,
-      ) ||
+      !UUID_PATTERN.test(claims.sub) ||
+      typeof claims.session_id !== 'string' ||
+      !UUID_PATTERN.test(claims.session_id) ||
       claims.role !== 'authenticated' ||
       !authenticatedAudience
     ) {
@@ -59,6 +62,7 @@ export class SupabaseAuthTokenVerifierAdapter implements AuthTokenVerifier {
 
     return {
       userId: claims.sub,
+      sessionId: claims.session_id,
       email: typeof claims.email === 'string' ? claims.email : null,
     };
   }

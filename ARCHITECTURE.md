@@ -42,7 +42,9 @@ exclusive Unix-seconds boundary, but the circuit can only require it to be
 positive.
 
 The verification API owns request metadata, expiry, revocation, token
-authorization, membership isolation, and final acceptance. Sandbox issuance
+authorization, active Supabase-session validation, membership isolation, and
+final acceptance. Synthetic sandbox issuance is a development-only Ana fixture; it
+is disabled by default and is not a production issuer-authentication model. It
 signs the fixed Ana attestation before an atomic compare-and-set binds
 `claimKey`; signer failure or a concurrent revoke leaves the request unbound.
 The Sprint 3 `PublicClaimReader` port and Midnight infrastructure adapter:
@@ -52,7 +54,9 @@ The Sprint 3 `PublicClaimReader` port and Midnight infrastructure adapter:
   `validUntil`, and `providerId`;
 - reject at `now >= validUntil` using server wall-clock time;
 - require the provider to remain registered; and
-- atomically persist the public result, event, and terminal `verified` state.
+- cap and deduplicate indexer reads; and
+- atomically persist the public result, observed network/contract/time, event,
+  and terminal `verified` state.
 
 A higher threshold is not a substitute for exact request metadata.
 
@@ -78,6 +82,12 @@ durable request state, expiry, revocation, proof submission, and API-owned chain
 confirmation are implemented for localnet. Injected-wallet discovery and proof
 adapters are implemented but remain unverified on public preprod.
 
+The holder performs wallet/localnet readiness checks before deriving a secret
+or requesting an attestation. Midnight proof adapters load only after that
+preflight. The dev-only local proof route is same-origin, single-flight,
+`undeployed`-only, time-bounded, and executes pinned local tooling with an
+allowlisted environment.
+
 ## TDD And Generated Code
 
 - Begin a behavior change with a failing test in the owning package.
@@ -93,21 +103,28 @@ pnpm --filter @gloam/contract test:compile
 
 The compile wrapper runs `COMPACT_BIN` when configured, runs `compact` directly
 off Windows, and otherwise maps the checkout into WSL and invokes `compact`
-there.
+there. It rejects versions other than the one recorded in managed metadata.
+Ignored proof assets are checked explicitly and generated on demand by the full
+localnet harness.
 
 ## Validation Gates
 
 - Compiled simulator tests: green for Contract V1.1.
-- Contract V1.1 localnet: green on 2026-07-16 after clean reset/deploy and an
+- Contract V1.1 localnet: green on 2026-07-19 after clean reset/deploy and an
   exact typed metadata read from a real proof.
 - Sprint 2 persistence/API: exercised against reset local Postgres by
   `pnpm supabase:test`.
 - Sprint 2 browser flow: exercised through Mailpit magic links by
   `pnpm supabase:e2e` on desktop and mobile.
-- Sprint 3 full product localnet: green on 2026-07-16 through
+- Sprint 3 full product localnet: green on 2026-07-19 through
   `pnpm mvp:localnet:e2e`, including three requests, one anonymous real proof,
   API-owned exact claim read, atomic verification, and desktop/mobile QA.
-- Preprod: blocked/unverified.
+- Sprint 3.1: 115 web tests, 55 API unit tests, 11 real Postgres integration
+  tests, 24 tooling tests, and 21 desktop/mobile Playwright cases passed. One
+  separate product localnet Playwright journey passed with a real proof; see
+  `SPRINT3_1_QA.md`.
+- Preprod: address derivation passes; wallet sync hits the controlled 1800 MB
+  heap guard, so deploy/read remain blocked and unverified.
 - Lace live flow: blocked/unverified.
 
 The localnet E2E asserts exact claim metadata, not a greater-than-or-equal

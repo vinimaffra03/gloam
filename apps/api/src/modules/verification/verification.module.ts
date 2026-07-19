@@ -27,6 +27,12 @@ import { PgVerificationRepository } from './infrastructure/persistence/pg-verifi
 import { PublicVerificationController } from './presentation/http/public-verification.controller.js';
 import { VerificationController } from './presentation/http/verification.controller.js';
 
+export function isSandboxIssuerEnabled(environment: NodeJS.ProcessEnv): boolean {
+  const localRuntime =
+    environment.NODE_ENV === 'development' || environment.NODE_ENV === 'test';
+  return localRuntime && environment.GLOAM_SANDBOX_ISSUER_ENABLED === 'true';
+}
+
 @Module({
   imports: [AuthModule, CredentialsModule, PersistenceModule],
   controllers: [VerificationController, PublicVerificationController],
@@ -57,6 +63,7 @@ import { VerificationController } from './presentation/http/verification.control
             process.env.GLOAM_WEB_ORIGIN ??
             'http://127.0.0.1:3113',
           sandboxIncomeMinor: 850000n,
+          sandboxIssuerEnabled: isSandboxIssuerEnabled(process.env),
         }),
       inject: [
         VERIFICATION_REPOSITORY,

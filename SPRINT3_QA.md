@@ -1,5 +1,8 @@
 # Sprint 3 QA: Holder And Localnet Verification
 
+This is the original Sprint 3 evidence. The current hardening and rerun results
+are tracked in [SPRINT3_1_QA.md](./SPRINT3_1_QA.md).
+
 Validated on 2026-07-16 against a freshly reset local Supabase stack and a
 freshly reset/deployed Midnight `undeployed` localnet.
 
@@ -35,7 +38,8 @@ Focused Sprint 3 results before the final full gates:
 - Domain: 22 tests passed.
 - Contract: 10 tests passed; Compact V1.1 source was unchanged.
 - API: 42 tests passed with Postgres, including completion races and privacy.
-- Web: 91 tests passed.
+- Web baseline at that run: 91 tests passed; the current Sprint 3.1 suite has
+  115 tests.
 - Product localnet Playwright: 1 full journey passed in 1.4 minutes after the
   localnet and database setup completed.
 

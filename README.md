@@ -56,12 +56,13 @@ exact equality with the expected `claimKey`, `thresholdMinor`,
 | Surface | Current truth |
 |---|---|
 | Contract V1.1 generated contract and simulator | Compiled simulator tests are green |
-| API | NestJS issuer plus authenticated request lifecycle and API-owned Midnight claim reads backed by private Postgres |
-| Contract V1.1 localnet | Green on 2026-07-16 after clean reset, deploy, product proof, exact API read, and atomic `Verified` transition |
+| API | NestJS request lifecycle with active Supabase-session checks, private Postgres, and bounded API-owned Midnight reads |
+| Contract V1.1 localnet | Green on 2026-07-19 after clean reset, deploy, product proof, exact API read, replay rejection, and atomic `Verified` transition |
 | Preprod and Lace live flow | Blocked and unverified |
 | Product `/login` and `/verifier` | Implemented for an invited local pilot operator |
 | Product `/prove` and chain confirmation | Implemented and browser-tested in localnet; injected-wallet adapter implemented but not claimed live |
 | Supabase auth and persistence | Local-only, reproducible, and browser/integration tested; hosted setup is not claimed |
+| Synthetic Ana issuer | Explicit local-development sandbox only; disabled by default and in non-development runtimes |
 
 The existing web `CredentialBackend`, mock/localnet/Lace implementations, Lace
 `localStorage`, and local `dev-holder` routes support `/demo` only. They are
@@ -84,15 +85,18 @@ Start with the [visual product blueprint](./VISUAL_BLUEPRINT.md) for the product
 flow, data boundaries, business rules, stack, architecture, and MVP delivery
 map. See [ARCHITECTURE.md](./ARCHITECTURE.md) for engineering rationale and
 [PRIVACY.md](./PRIVACY.md) for the public/private data model. `memory.md` is the
-source of truth for claims and validation status.
+source of truth for claims and validation status. The latest measured hardening
+evidence is in [SPRINT3_1_QA.md](./SPRINT3_1_QA.md).
 
 ## Build And Test
 
 ```bash
 corepack enable
 pnpm install
+pnpm test:tooling
 pnpm --filter @gloam/contract test
 pnpm verify
+pnpm midnight:artifact-preflight
 pnpm supabase:test
 pnpm supabase:e2e
 pnpm mvp:localnet:e2e
@@ -104,10 +108,17 @@ After a Compact change, compile before accepting simulator results:
 pnpm --filter @gloam/contract test:compile
 ```
 
-The compile script is Windows-safe. It uses `COMPACT_BIN` when set, invokes
+The compile script is Windows-safe and requires the exact compiler version in
+the managed metadata (`0.31.0` today). It uses `COMPACT_BIN` when set, invokes
 `compact` directly on non-Windows systems, and otherwise maps the working
 directory into WSL and runs the compiler there. The generated contract must not
-be hand-edited.
+be hand-edited. Ignored proof keys/ZKIR are compiled on demand by the full
+localnet harness and checked by `pnpm midnight:artifact-preflight`.
+
+Local proof tooling executes the pinned `midnight-wallet-cli@0.4.1` package
+through Node with an allowlisted child environment. It never downloads
+`@latest` during a proof. The local Supabase stack uses ports `44321-44324` to
+avoid Windows/Hyper-V dynamic exclusions around the usual `5432x` range.
 
 Behavior changes start with a failing domain or contract test. Keep
 `packages/domain` framework-free, keep proving out of the issuer API, and run a

@@ -22,7 +22,7 @@
     "compact": "node scripts/compile-compact.mjs",
     "test": "vitest run",
     "test:compile": "pnpm run compact && vitest run",
-    "build": "shx rm -rf dist && tsc --project tsconfig.build.json && shx cp -R ./src/managed ./dist/managed && shx cp ./src/credential.compact ./src/schnorr.compact ./dist",
+    "build": "shx rm -rf dist && tsc --project tsconfig.build.json && node scripts/copy-build-assets.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src vitest.config.ts"
   },

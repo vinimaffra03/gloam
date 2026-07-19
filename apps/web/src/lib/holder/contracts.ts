@@ -1,4 +1,8 @@
-import type { ConnectedAPI } from '@midnight-ntwrk/dapp-connector-api';
+import type {
+  Configuration,
+  ConnectedAPI,
+  ProvingProvider,
+} from '@midnight-ntwrk/dapp-connector-api';
 import type {
   AttestationResponse,
   CompleteVerificationResponse,
@@ -26,9 +30,19 @@ export interface ConnectedWallet {
   api: ConnectedAPI;
 }
 
+export interface WalletProofPreflight {
+  wallet: ConnectedWallet;
+  configuration: Configuration;
+  addresses: Awaited<ReturnType<ConnectedAPI['getShieldedAddresses']>>;
+  provingProvider: ProvingProvider;
+  contractAddress: string;
+  zkBase: string;
+}
+
 export interface WalletConnector {
-  listWallets(): Promise<WalletDescriptor[]>;
-  connect(walletId: string): Promise<ConnectedWallet>;
+  listWallets(signal?: AbortSignal): Promise<WalletDescriptor[]>;
+  connect(walletId: string, signal?: AbortSignal): Promise<ConnectedWallet>;
+  preflight(walletId: string, signal?: AbortSignal): Promise<WalletProofPreflight>;
 }
 
 export interface HolderProofClient {

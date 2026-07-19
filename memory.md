@@ -44,9 +44,10 @@ The product verification API must compare all public claim metadata exactly to
 the stored request expectation, reject `now >= validUntil`, and reject revoked
 requests or providers. Attestation-level revocation is not part of the MVP. It
 must not accept a merely higher threshold or a claim
-from a different request, type, validity, or provider. Sandbox issuance signs
+from a different request, type, validity, or provider. Synthetic sandbox issuance signs
 first and then atomically binds the request `claimKey`; signer failure and
-concurrent state changes fail closed.
+concurrent state changes fail closed. It is a local fixture, not an authenticated
+payroll channel, and is disabled by default and outside development/test.
 
 ## Current Status
 
@@ -57,23 +58,35 @@ Allowed claims:
   provider key.
 - Domain types enforce centavos, one credential type, 32-byte scopes/keys, and
   strict public/private DTO boundaries.
-- Contract V1.1 localnet is green on 2026-07-16. A clean reset/deploy registered
+- Contract V1.1 localnet is green on 2026-07-19. A clean reset/deploy registered
   provider `1`, and `pnpm localnet:e2e` generated a real proof and matched the
   exact typed claim metadata on contract
-  `6a56fac5809a17dc82600dd829c15990d269b9dc63302e08e32773fb50ee5740`.
-- Preprod and the Lace live path remain blocked/unverified.
+  `46b3dd50a9b2d1cbd0ce6f52f22ab24b66fc1084c567adc2a5f767a750870967`.
+- Preprod and the Lace live path remain blocked/unverified. On 2026-07-19,
+  `testnet:address` succeeded, while `testnet:balance` stopped cleanly at the
+  1800 MB heap guard before wallet sync completed. No deploy was attempted.
 - Sprint 2 adds local Supabase Auth and private Postgres persistence, an invited
   verifier portal at `/verifier`, request creation/list/detail/revocation, and
   holder-token-scoped sandbox issuance. Product browser and database gates run
   through `pnpm supabase:e2e` and `pnpm supabase:test`.
-- Sprint 3 is green in localnet on 2026-07-16. `pnpm mvp:localnet:e2e`
+- Sprint 3 is green in localnet on 2026-07-19. `pnpm mvp:localnet:e2e`
   created three verifier requests, opened one one-time holder link anonymously,
   generated a real Contract V1.1 proof, and let the API independently read and
   atomically accept the exact claim on contract
-  `6a56fac5809a17dc82600dd829c15990d269b9dc63302e08e32773fb50ee5740`.
+  `46b3dd50a9b2d1cbd0ce6f52f22ab24b66fc1084c567adc2a5f767a750870967`.
 - Product `/prove`, memory-only holder state, one-time link handoff, API-owned
   completion, and the injected Midnight wallet adapter are implemented. Only
   the localnet adapter has passed the full product journey.
+- Sprint 3.1 gates are green locally: 22 domain, 10 contract, 55 API unit,
+  11 Postgres integration (66 through `supabase:test`), 115 web, 24 tooling,
+  21 desktop/mobile browser cases, and one separate real-product localnet
+  journey. The `/prove` production First Load JS is 126 kB.
+- Bearer JWTs require a live `auth.sessions` row, public chain reads time out,
+  concurrent reads stay deduplicated after caller timeout, production uses a
+  least-privileged `gloam_api` role, and accepted results require observed
+  network, contract address, and application observation time.
+- This is a technically validated local MVP. Customer willingness to pay and
+  an independent proptech pilot remain unvalidated.
 
 Prohibited claims:
 
@@ -85,6 +98,8 @@ Prohibited claims:
 - No PIN-based identity, global holder record, or highest-threshold semantics.
 - No issuer anonymity claim; `providerId` and provider keys may be public.
 - No legal, tenant-screening, credit-approval, or document-replacement claim.
+- No claim that the holder-token sandbox endpoint is a real issuer or payroll
+  authentication boundary.
 
 Historical localnet results for earlier contract semantics do not validate
 Contract V1.1 and must not be reused as current evidence.
@@ -122,6 +137,7 @@ Current gates:
 pnpm --filter @gloam/domain test
 pnpm --filter @gloam/contract test
 pnpm --filter @gloam/api test
+pnpm test:tooling
 pnpm supabase:test
 pnpm supabase:e2e
 pnpm mvp:localnet:e2e
@@ -130,5 +146,5 @@ pnpm --filter @gloam/contract test:compile  # required after Compact changes
 
 Localnet is claimable only for a fresh Contract V1.1 deployment followed by
 `GLOAM_PROOF_TIMEOUT_MS=120000 pnpm localnet:e2e` with exact public metadata
-checks passing. That gate passed locally on 2026-07-16; rerun it after any
+checks passing. That gate passed locally on 2026-07-19; rerun it after any
 contract or generated-binding change.

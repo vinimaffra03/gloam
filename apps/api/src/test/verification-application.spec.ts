@@ -7,6 +7,7 @@ import {
   InvalidHolderTokenError,
   MembershipConflictError,
   MembershipRequiredError,
+  SandboxIssuerDisabledError,
   VerificationRequestNotPendingError,
 } from '../modules/verification/application/errors.js';
 import type {
@@ -25,6 +26,7 @@ import type { SandboxAttestationIssuer } from '../modules/verification/applicati
 import { VerificationApplicationService } from '../modules/verification/application/verification-application.service.js';
 
 const USER_ID = '10000000-0000-4000-8000-000000000001';
+const SESSION_ID = '50000000-0000-4000-8000-000000000005';
 const ORG_ID = '20000000-0000-4000-8000-000000000002';
 const REQUEST_ID = '30000000-0000-4000-8000-000000000003';
 const REQUEST_SCOPE = new Uint8Array(32).fill(0x11);
@@ -34,6 +36,12 @@ const TOKEN_HASH = new Uint8Array(32).fill(0x33);
 const CLAIM_KEY = '44'.repeat(32);
 const NOW = new Date('2026-07-16T12:00:00.000Z');
 const VERIFIED_AT = NOW;
+const OBSERVED_AT = new Date('2026-07-16T12:04:59.000Z');
+const OBSERVED_STATE = {
+  network: 'undeployed',
+  contractAddress: 'contract-address',
+  observedAt: OBSERVED_AT,
+};
 
 const membership: Membership = {
   userId: USER_ID,
@@ -61,7 +69,7 @@ function record(overrides: Partial<VerificationRecord> = {}): VerificationRecord
   };
 }
 
-function setup(options: { memberships?: Membership[] } = {}) {
+function setup(options: { memberships?: Membership[]; sandboxIssuerEnabled?: boolean } = {}) {
   let inserted: VerificationRecord | undefined;
   let randomBytesCall = 0;
   const repository: VerificationRepository = {
@@ -114,6 +122,7 @@ function setup(options: { memberships?: Membership[] } = {}) {
   const reader: PublicClaimReader = {
     readClaim: vi.fn(async () => ({
       providerRegistered: true,
+      observedState: OBSERVED_STATE,
       claim: {
         claimKey: Buffer.from(CLAIM_KEY, 'hex'),
         thresholdMinor: 600000n,
@@ -129,6 +138,7 @@ function setup(options: { memberships?: Membership[] } = {}) {
     providerId: 1,
     holderBaseUrl: 'http://127.0.0.1:3113',
     sandboxIncomeMinor: 850000n,
+    sandboxIssuerEnabled: options.sandboxIssuerEnabled ?? true,
   });
   return { service, repository, hasher, issuer, reader, getInserted: () => inserted };
 }
@@ -138,7 +148,7 @@ describe('VerificationApplicationService', () => {
     const { service, hasher, getInserted } = setup();
 
     const response = await service.create(
-      { userId: USER_ID, email: 'operator@gloam.local' },
+      { userId: USER_ID, sessionId: SESSION_ID, email: 'operator@gloam.local' },
       { thresholdMinor: '600000' },
     );
 
@@ -163,11 +173,16 @@ describe('VerificationApplicationService', () => {
 
   it('requires exactly one database membership', async () => {
     await expect(
-      setup({ memberships: [] }).service.getMe({ userId: USER_ID, email: null }),
+      setup({ memberships: [] }).service.getMe({
+        userId: USER_ID,
+        sessionId: SESSION_ID,
+        email: null,
+      }),
     ).rejects.toThrow(MembershipRequiredError);
     await expect(
       setup({ memberships: [membership, { ...membership, organizationId: REQUEST_ID }] }).service.getMe({
         userId: USER_ID,
+        sessionId: SESSION_ID,
         email: null,
       }),
     ).rejects.toThrow(MembershipConflictError);
@@ -209,6 +224,16 @@ describe('VerificationApplicationService', () => {
     });
     expect(response.incomeMinor).toBe('850000');
     expect(order).toEqual(['signed', 'bound']);
+  });
+
+  it('fails closed before holder lookup when the synthetic sandbox issuer is disabled', async () => {
+    const { service, repository, issuer } = setup({ sandboxIssuerEnabled: false });
+
+    await expect(
+      service.issueSandboxAttestation(REQUEST_ID, HOLDER_TOKEN, { claimKey: CLAIM_KEY }),
+    ).rejects.toThrow(SandboxIssuerDisabledError);
+    expect(repository.findPublicByHolderToken).not.toHaveBeenCalled();
+    expect(issuer.issue).not.toHaveBeenCalled();
   });
 
   it('does not bind a claim key when signing fails', async () => {
@@ -264,7 +289,11 @@ describe('VerificationApplicationService', () => {
       kind: 'found',
       request: record({ claimKey: Buffer.from(CLAIM_KEY, 'hex') }),
     });
-    vi.mocked(reader.readClaim).mockResolvedValue({ providerRegistered: true, claim: null });
+    vi.mocked(reader.readClaim).mockResolvedValue({
+      providerRegistered: true,
+      observedState: OBSERVED_STATE,
+      claim: null,
+    });
 
     await expect(service.complete(REQUEST_ID, HOLDER_TOKEN)).resolves.toEqual({
       outcome: 'pending',
@@ -292,6 +321,11 @@ describe('VerificationApplicationService', () => {
         validUntil: 2_000_000_000n,
         providerId: 1,
       }),
+      {
+        network: 'undeployed',
+        contractAddress: 'contract-address',
+        observedAt: OBSERVED_AT,
+      },
       VERIFIED_AT,
       BigInt(Math.floor(NOW.getTime() / 1000)),
     );
@@ -319,6 +353,7 @@ describe('VerificationApplicationService', () => {
     ]) {
       vi.mocked(reader.readClaim).mockResolvedValue({
         providerRegistered: true,
+        observedState: OBSERVED_STATE,
         claim: mismatchedClaim,
       });
       await expect(service.complete(REQUEST_ID, HOLDER_TOKEN)).rejects.toThrow(
@@ -328,6 +363,7 @@ describe('VerificationApplicationService', () => {
 
     vi.mocked(reader.readClaim).mockResolvedValue({
       providerRegistered: false,
+      observedState: OBSERVED_STATE,
       claim: exactClaim,
     });
     await expect(service.complete(REQUEST_ID, HOLDER_TOKEN)).rejects.toThrow(

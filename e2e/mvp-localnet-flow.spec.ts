@@ -7,6 +7,7 @@ import {
   expectHealthyPage,
   observeRuntime,
 } from './helpers/browser.js';
+import { navigateToPrivateUrl, redactSensitiveText } from './helpers/privacy.js';
 
 test.describe.configure({ mode: 'serial' });
 test.setTimeout(7 * 60_000);
@@ -106,7 +107,9 @@ async function expectVerifiedDetail(page: Page): Promise<void> {
   await expect(page.getByText(/verified at|verification time/i).first()).toBeVisible();
   await expect(page.getByText('REDACTED', { exact: true })).toBeVisible();
   await expect(page.getByText('NOT COLLECTED', { exact: true }).first()).toBeVisible();
-  await expect(page.locator('body')).not.toContainText(/#token=|holder token/i);
+  const bodyContainsPrivateToken = await page.locator('body').innerText()
+    .then((text) => /#token=|holder token/i.test(text));
+  expect(bodyContainsPrivateToken, 'Verifier detail rendered private token material.').toBe(false);
   await expectHealthyPage(page);
   await expectAccessibleBasics(page);
 }
@@ -128,7 +131,9 @@ test('verifier request becomes Verified through an anonymous real localnet proof
   await expectHealthyPage(page);
 
   await page.goto(first.detailPath);
-  await expect(page.locator('body')).not.toContainText(/#token=|holder token/i);
+  const detailContainsPrivateToken = await page.locator('body').innerText()
+    .then((text) => /#token=|holder token/i.test(text));
+  expect(detailContainsPrivateToken, 'Verifier detail rendered private token material.').toBe(false);
 
   const holderContext = await browser.newContext({
     ...devices['Desktop Chrome'],
@@ -153,7 +158,7 @@ test('verifier request becomes Verified through an anonymous real localnet proof
 
   let holderUrl = first.holderUrl;
   try {
-    await holderPage.goto(holderUrl, { waitUntil: 'domcontentloaded' });
+    await navigateToPrivateUrl(holderPage, holderUrl, 'Holder-link');
   } finally {
     holderUrl = '';
     first.holderUrl = '';
@@ -183,7 +188,7 @@ test('verifier request becomes Verified through an anonymous real localnet proof
     if (await alert.isVisible()) {
       const message = (await alert.textContent())?.trim() || 'Unknown holder error.';
       throw new Error(
-        `Holder flow failed: ${message} Complete responses: ${JSON.stringify(completionObservations)}`,
+        `Holder flow failed: ${redactSensitiveText(message)} Complete responses: ${JSON.stringify(completionObservations)}`,
       );
     }
     await holderPage.waitForTimeout(500);
@@ -201,7 +206,7 @@ test('verifier request becomes Verified through an anonymous real localnet proof
     ...Object.keys(window.localStorage),
     ...Object.keys(window.sessionStorage),
   ]);
-  expect(browserStorageKeys).toEqual([]);
+  expect(browserStorageKeys.length, 'Holder browser storage retained private session data.').toBe(0);
   holderRuntime.assertClean();
   await holderContext.close();
 
@@ -221,7 +226,7 @@ test('verifier request becomes Verified through an anonymous real localnet proof
   const mobileHolderRuntime = observeRuntime(mobileHolderPage, { strictOrigins: true });
   let mobileHolderUrl = second.holderUrl;
   try {
-    await mobileHolderPage.goto(mobileHolderUrl, { waitUntil: 'domcontentloaded' });
+    await navigateToPrivateUrl(mobileHolderPage, mobileHolderUrl, 'Mobile holder-link');
   } finally {
     mobileHolderUrl = '';
     second.holderUrl = '';
@@ -237,22 +242,13 @@ test('verifier request becomes Verified through an anonymous real localnet proof
   mobileHolderRuntime.assertClean();
   await mobileHolderContext.close();
 
-  const operatorStorage = await page.context().storageState();
-  const mobileContext = await browser.newContext({
-    ...devices['Pixel 7'],
-    baseURL: process.env.GLOAM_E2E_WEB_URL,
-    storageState: operatorStorage,
-  });
-  const mobilePage = await mobileContext.newPage();
-  const mobileRuntime = observeRuntime(mobilePage, { strictOrigins: true });
-  await mobilePage.goto(first.detailPath);
-  await expectVerifiedDetail(mobilePage);
-  await mobilePage.screenshot({
+  await page.setViewportSize(devices['Pixel 7'].viewport);
+  await page.goto(first.detailPath);
+  await expectVerifiedDetail(page);
+  await page.screenshot({
     path: 'e2e/.artifacts/screenshots/mvp-localnet-verified-mobile.png',
     fullPage: true,
   });
-  mobileRuntime.assertClean();
-  await mobileContext.close();
 
   operatorRuntime.assertClean();
 });

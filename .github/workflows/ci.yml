@@ -14,7 +14,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 22.23.1
 
       - name: Enable pnpm
         run: corepack enable
@@ -22,13 +22,14 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      - name: Verify tooling harnesses
+        run: pnpm test:tooling
+
       - name: Verify unit, boundaries, types, API and web builds
         run: pnpm verify
 
-      # The Compact compiler is installed in the Midnight WSL/toolchain image,
-      # not from npm. Before deploy/testnet work, run this locally or in a
-      # Midnight-enabled CI image:
-      #   pnpm --filter @gloam/contract compact
+      # Real Compact compilation is intentionally manual in midnight-preflight.yml.
+      # It requires a self-hosted runner carrying the Midnight toolchain.
 
   product-integration:
     runs-on: ubuntu-latest
@@ -40,7 +41,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 22.23.1
 
       - name: Enable pnpm
         run: corepack enable
@@ -58,7 +59,7 @@ jobs:
         run: pnpm supabase:test
 
       - name: Test invited verifier journey
-        run: pnpm test:e2e
+        run: pnpm supabase:e2e
 
       - name: Stop local Supabase
         if: always()
