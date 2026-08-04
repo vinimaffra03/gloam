@@ -1,108 +1,150 @@
 # Gloam Memory
 
-## Product Wedge
+This file is the source of truth for product claims and validation status.
 
-Gloam is private proof-of-income for rental and credit eligibility. The first
-buyer is a B2B verifier: proptech, tenant-screening platform, rental platform,
-fintech lender, or underwriting workflow that only needs to know whether
-`income >= threshold`.
+## Product Hypothesis
 
-The broader private credential layer is the long-term vision, not the MVP
-headline.
+The MVP validates one hypothesis: a proptech verifier can check
+`monthly BRL income >= verifier threshold` without collecting raw income or
+source documents.
 
-## ICP
+- Buyer: proptech or tenant-screening verifier.
+- Holder: renter or applicant.
+- Issuer: a trusted payroll/income source.
+- Credential: `MONTHLY_INCOME_BRL` only.
+- Predicate: `incomeMinor >= thresholdMinor` only.
+- Protocol money: integer BRL centavos. R$6,000.00 is `600000`.
 
-- Buyer: B2B verifier that already collects payslips, bank statements, payroll
-  reports, or income screenshots.
-- First vertical: proptech / tenant screening.
-- Secondary vertical: credit eligibility and fintech underwriting.
-- Holder: renter or borrower.
-- Issuer: employer, payroll provider, bank, accountant, or HR/payroll SaaS.
+Do not position the MVP as a general credential layer, credit product, or
+decision engine.
 
-## Demo Story
+## Contract V1.1 Truth
 
-Ana wants to rent a R$2,000 apartment. The rental platform requires income >=
-R$6,000. Her employer/payroll issuer signs her income privately. Ana proves the
-threshold, and the verifier sees only `income >= R$6,000`, never her exact
-income, payslip, bank statement, or salary history.
+- Every verification request has a fresh random 32-byte `requestScope`.
+- A holder secret plus that scope derives a different 32-byte `claimKey` for
+  each request.
+- The issuer signature binds `[incomeMinor, claimCommitment,
+  credentialType, validUntil]` in that order.
+- The supported credential type is code `1`, `MONTHLY_INCOME_BRL`.
+- `validUntil` is an exclusive Unix timestamp in seconds.
+- A successful public claim exposes only `claimKey`, `thresholdMinor`,
+  `credentialType`, `validUntil`, and `providerId`.
+- Raw income, holder secret, issuer signature, and source documents stay
+  outside the public claim.
+- Provider identity may be public; never promise issuer anonymity.
+- Replay protection is per claim/request. A separate request uses a separate
+  claim key and can prove the same threshold again.
+- There is no holder-global claim and no highest-threshold accumulator.
 
-## Claims Allowed
+The circuit verifies registration, signature integrity, credential type,
+positive validity, the income predicate, and per-request replay. It cannot
+enforce current time or off-chain revocation.
 
-- Compact contract and in-circuit issuer attestation exist.
-- Mock demo is green for the Ana rental story and mirrors the contract's
-  observable semantics: attestation, threshold proof, replay block, below-
-  threshold rejection, missing-attestation rejection and verifier read.
-- Workspace gate passed on 2026-07-11 with 57 tests: domain 8, contract 6,
-  API 6, web 37, plus typecheck, lint and Next build.
-- Real ZK proof flow is green on Midnight localnet for the current development
-  environment. On 2026-07-11, `pnpm localnet:deploy` deployed contract
-  `3e1b0cf41029f5f3826d35cca0deb19c46553455cb5eba01048acc57fcb763ca`, and
-  `GLOAM_PROOF_TIMEOUT_MS=120000 pnpm localnet:e2e` confirmed the typed
-  verifier read returns a threshold at least as high as the proof threshold.
-- Lace browser path is implemented; guardrail tests cover missing env,
-  missing attestation and progress listeners.
-- Preprod tooling exists through `@midnight-ntwrk/wallet-sdk`.
+The product verification API must compare all public claim metadata exactly to
+the stored request expectation, reject `now >= validUntil`, and reject revoked
+requests or providers. Attestation-level revocation is not part of the MVP. It
+must not accept a merely higher threshold or a claim
+from a different request, type, validity, or provider. Synthetic sandbox issuance signs
+first and then atomically binds the request `claimKey`; signer failure and
+concurrent state changes fail closed. It is a local fixture, not an authenticated
+payroll channel, and is disabled by default and outside development/test.
 
-## Claims prohibited until validated
+## Current Status
 
+Allowed claims:
+
+- Contract V1.1 compiled simulator tests are green.
+- The Sprint 1 issuer API signs the four-field message and exposes its public
+  provider key.
+- Domain types enforce centavos, one credential type, 32-byte scopes/keys, and
+  strict public/private DTO boundaries.
+- Contract V1.1 localnet is green on 2026-07-19. A clean reset/deploy registered
+  provider `1`, and `pnpm localnet:e2e` generated a real proof and matched the
+  exact typed claim metadata on contract
+  `46b3dd50a9b2d1cbd0ce6f52f22ab24b66fc1084c567adc2a5f767a750870967`.
+- Preprod and the Lace live path remain blocked/unverified. On 2026-07-19,
+  `testnet:address` succeeded, while `testnet:balance` stopped cleanly at the
+  1800 MB heap guard before wallet sync completed. No deploy was attempted.
+- Sprint 2 adds local Supabase Auth and private Postgres persistence, an invited
+  verifier portal at `/verifier`, request creation/list/detail/revocation, and
+  holder-token-scoped sandbox issuance. Product browser and database gates run
+  through `pnpm supabase:e2e` and `pnpm supabase:test`.
+- Sprint 3 is green in localnet on 2026-07-19. `pnpm mvp:localnet:e2e`
+  created three verifier requests, opened one one-time holder link anonymously,
+  generated a real Contract V1.1 proof, and let the API independently read and
+  atomically accept the exact claim on contract
+  `46b3dd50a9b2d1cbd0ce6f52f22ab24b66fc1084c567adc2a5f767a750870967`.
+- Product `/prove`, memory-only holder state, one-time link handoff, API-owned
+  completion, and the injected Midnight wallet adapter are implemented. Only
+  the localnet adapter has passed the full product journey.
+- Sprint 3.1 gates are green locally: 22 domain, 10 contract, 55 API unit,
+  11 Postgres integration (66 through `supabase:test`), 115 web, 24 tooling,
+  21 desktop/mobile browser cases, and one separate real-product localnet
+  journey. The `/prove` production First Load JS is 126 kB.
+- Bearer JWTs require a live `auth.sessions` row, public chain reads time out,
+  concurrent reads stay deduplicated after caller timeout, production uses a
+  least-privileged `gloam_api` role, and accepted results require observed
+  network, contract address, and application observation time.
+- This is a technically validated local MVP. Customer willingness to pay and
+  an independent proptech pilot remain unvalidated.
+
+Prohibited claims:
+
+- No "preprod live", "testnet live", or "Lace live" until a public deployment
+  and browser verification pass.
 - No "production ready".
-- No "testnet live" until a public preprod contract is deployed and verified.
-- No "verifier never knows who the issuer was"; provider id/public key may be
-  public. The honest claim is that the verifier does not see raw income,
-  payslips, bank statements, or salary history.
-- No "FCRA compliant", "legally sufficient proof of income", "approved for
-  credit decisions", or "replaces paystubs/bank statements".
-- No broad "credential layer" positioning as the first product.
-- No "testnet/preprod live" until `pnpm testnet:balance` and a public deploy
-  are validated.
+- No claim that hosted Supabase, a public preprod contract, or a live Lace proof
+  exists. Those remain Sprint 4 publication work.
+- No PIN-based identity, global holder record, or highest-threshold semantics.
+- No issuer anonymity claim; `providerId` and provider keys may be public.
+- No legal, tenant-screening, credit-approval, or document-replacement claim.
+- No claim that the holder-token sandbox endpoint is a real issuer or payroll
+  authentication boundary.
 
-## Harness
+Historical localnet results for earlier contract semantics do not validate
+Contract V1.1 and must not be reused as current evidence.
 
-- Unit and build gate: `corepack pnpm@9.12.3 verify`.
-- Web-focused gate: `corepack pnpm@9.12.3 --filter @gloam/web test`.
-- Localnet reset/deploy gate: `pnpm localnet:reset` for a full Docker localnet
-  reset or `pnpm localnet:deploy` for an already-running localnet. The scripts
-  default to a `100000` NIGHT local airdrop and require at least `10` DUST before
-  deploy.
-- Real local proof gate: `GLOAM_PROOF_TIMEOUT_MS=120000 pnpm localnet:e2e` when
-  Docker localnet and a deployed contract are available.
-- Browser/Lace smoke gate: `node scripts/dev-lace-smoke.mjs`.
-- Testnet gate: `pnpm testnet:balance` before `pnpm testnet:deploy`.
+## Demo Boundary
 
-## Current Validation Notes
+The existing `CredentialBackend`, mock/localnet/Lace implementations, Lace
+`localStorage`, and `dev-holder` routes exist for `/demo` only. They are never
+the product architecture, custody model, authentication model, or persistence
+model.
 
-- 2026-07-08: demo QA passed in `demo · mock` mode on desktop and mobile.
-  Positive flow and negative cases passed: replay, below threshold, missing
-  attestation and verifier lookup with no proof.
-- 2026-07-11: `corepack pnpm@9.12.3 verify` passed with 57 tests.
-- 2026-07-08: `pnpm localnet:e2e` passed with Docker/localnet available. The
-  harness produced a successful `proveIncomeAtLeast` call and state read for
-  contract `f5891002a17f3523635b02cceb18c7ae49268d519c0ec470e96e21b0557b40c4`.
-- 2026-07-11: `pnpm localnet:e2e` was retried after starting Docker Desktop and
-  the `node`, `indexer` and `proof-server` containers. The proof path reached
-  transaction submission but the node rejected it with
-  `MalformedError::OutOfDustValidityWindow`. `dust status` showed dust
-  available; clearing wallet cache and attempting a fresh localnet airdrop did
-  not recover it.
-- 2026-07-11: localnet was recovered through a controlled reset/deploy. The
-  CLI hit a known Windows `sleep 3` helper issue after starting containers, but
-  Docker health checks confirmed `node`, `indexer` and `proof-server` were
-  healthy. Extra DUST funding was registered, `pnpm localnet:deploy` updated
-  `.env.local`, and `GLOAM_PROOF_TIMEOUT_MS=120000 pnpm localnet:e2e` passed
-  with `typedVerifierThreshold: "6957"`.
-- 2026-07-11 final gate rerun: `GLOAM_PROOF_TIMEOUT_MS=120000 pnpm
-  localnet:e2e` passed again. The proof threshold was `6957` and the typed
-  verifier returned `6957`, which is valid because the contract keeps the
-  highest proven bound per holder.
-- 2026-07-11 cleanup: the web dev server was stopped and `midnight localnet
-  down` was run after validation. Run `pnpm localnet:reset` before the next
-  localnet demo because the local Docker state is no longer running.
-- 2026-07-11 follow-up: `localnet:reset/deploy` was patched so the localnet
-  funding/DUST step is reproducible instead of relying on manual extra airdrop,
-  and `dev-lace-smoke.mjs` now exits on its own after rendering `/demo`.
-- 2026-07-11: `pnpm testnet:address` printed the preprod faucet address without
-  wallet sync.
-- 2026-07-11: `pnpm testnet:balance` with the 120s sync timeout still could not
-  complete preprod wallet sync. The heap guard was lowered to 1800MB and the
-  command now exits through a controlled heap-abort message instead of V8 OOM.
-  Treat preprod as blocked until full wallet sync/deploy succeeds.
+Product `/verifier`, `/prove`, Supabase-backed request state, authentication,
+durable persistence, expiry, revocation, sandbox attestation, holder proof
+submission, and API-owned Midnight confirmation are implemented. The product
+localnet route is dev-only and refuses any network except `undeployed`.
+
+## TDD And Boundaries
+
+- Start behavior changes with a failing test at the owning boundary.
+- Contract semantics require compiled simulator coverage; wire semantics require
+  domain schema/value-object coverage.
+- Compile generated bindings after Compact changes; never patch generated
+  contract files by hand.
+- On Windows, `pnpm --filter @gloam/contract compact` uses `COMPACT_BIN` when
+  provided or invokes `compact` through WSL.
+- `packages/domain` stays framework-free.
+- `packages/contract` does not depend on app frameworks.
+- `apps/api` is a modular issuer and verification service; it must not prove for
+  holders or trust browser-submitted verification outcomes.
+- `/demo` tooling must not leak into the Sprint 2/3 product boundary.
+
+Current gates:
+
+```bash
+pnpm --filter @gloam/domain test
+pnpm --filter @gloam/contract test
+pnpm --filter @gloam/api test
+pnpm test:tooling
+pnpm supabase:test
+pnpm supabase:e2e
+pnpm mvp:localnet:e2e
+pnpm --filter @gloam/contract test:compile  # required after Compact changes
+```
+
+Localnet is claimable only for a fresh Contract V1.1 deployment followed by
+`GLOAM_PROOF_TIMEOUT_MS=120000 pnpm localnet:e2e` with exact public metadata
+checks passing. That gate passed locally on 2026-07-19; rerun it after any
+contract or generated-binding change.

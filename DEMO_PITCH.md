@@ -2,67 +2,65 @@
 
 ## One-Line Pitch
 
-Gloam lets rental and credit platforms verify that a renter meets an income
-threshold without collecting payslips, bank statements or raw salary history.
+Gloam lets proptech and tenant-screening teams verify that a renter meets a
+monthly income threshold without collecting payslips, bank statements, or raw
+salary history.
 
 ## Two-Minute Video Script
 
-1. Problem: rental screening often asks for sensitive documents just to answer
-   one question: does this renter meet the income requirement?
-2. Scenario: Ana wants to rent a R$2,000 apartment. The platform requires
-   `income >= R$6,000`.
-3. Issuer: an employer or payroll provider signs Ana's income privately.
-4. Holder: Ana generates a proof for the threshold.
-5. Verifier: the rental platform sees `income >= R$6,000`, plus redacted raw
-   income and no collected source document.
-6. Privacy: the verifier gets the eligibility result, not Ana's payslip, bank
-   statement or salary history.
-7. Midnight angle: programmable selective disclosure makes the threshold public
-   while keeping the underlying record private.
-8. Close: today this is a green mock demo for recording, with contract
-   semantics mirrored in tests. The real ZK localnet gate is also green on the
-   development machine after reset/deploy. Preprod/Lace should not be claimed
-   live until public sync, deploy and read verification succeed.
+1. Rental screening often collects sensitive documents to answer one binary
+   question: does this renter meet the income requirement?
+2. Ana wants to rent a R$2,000 apartment. The property platform requires
+   `monthly income >= R$6,000`.
+3. An employer or payroll issuer signs Ana's synthetic R$8,500 income
+   attestation. It does not generate her proof or publish the source value.
+4. Ana generates a request-scoped threshold proof. Her raw income stays private.
+5. The verifier checks the public claim and sees `Proof verified`,
+   `income >= R$6,000`, `REDACTED`, `NOT COLLECTED`, validity, and issuer ID.
+6. Contract V1.1 creates a different claim key for every request, validates the
+   signed credential type and validity, and blocks replay of that request.
+7. Today the buyer flow is green in mock mode and the real ZK Contract V1.1 path
+   passed on localnet on 2026-07-15. Preprod and Lace are not claimed live.
 
 ## What To Show
 
-- Start on the landing page and say the product is private proof-of-income.
-- Open `/demo`.
-- Issue Ana's income attestation with R$8,500.
-- Generate proof for R$6,000.
-- Verify the proof and point at `REDACTED` and `NOT COLLECTED`.
-- Mention that replay, below-threshold and missing-attestation cases are
-  blocked by the demo semantics.
-- Use `DEMO_QA.md` as the tracked QA handoff before recording or sharing.
+- Start on the landing page and frame the buyer as proptech or tenant screening.
+- Open `/demo` and keep the visible `demo - mock` label in frame.
+- Issue Ana's R$8,500 synthetic attestation.
+- Generate the R$6,000 request proof and copy its public claim key.
+- Check the claim as the verifier and point to `REDACTED`, `NOT COLLECTED`, and
+  `Valid until`.
+- End on the repository and mention Contract V1.1 tests plus real localnet E2E.
+- Use `DEMO_QA.md` as the tracked QA handoff before publishing the recording.
 
 ## Claims To Use
 
-- "The demo shows the buyer workflow for proptech or tenant screening."
-- "The verifier learns the threshold result, not the raw income or document."
-- "The mock mode mirrors the observable contract semantics and is covered by
-  tests."
-- "The Compact contract and issuer attestation logic exist."
-- "The localnet E2E gate passed on the development machine on 2026-07-11 after
-  reset/deploy; typed verifier read returned the proven threshold."
+- "This demo shows the private proof-of-income workflow for a proptech buyer."
+- "The verifier receives the proven threshold and request metadata, not raw
+  income or source documents."
+- "The request-scoped Compact contract, issuer signing path, typed read client,
+  and localnet E2E are implemented."
+- "Contract V1.1 localnet passed on 2026-07-15 after a clean reset and deploy."
+- "Preprod and Lace remain blocked until public deploy, proof, and read are
+  verified."
 
 ## Claims To Avoid
 
 - "Production ready."
-- "Testnet live."
-- "Verifier never knows issuer."
+- "Testnet live" or "Lace live."
+- "The verifier sees only a yes/no result."
+- "The verifier never knows the issuer."
 - "FCRA compliant" or "legally sufficient proof of income."
 
-## Form / Application Block
+## Application Block
 
-- One-liner: Gloam lets rental and credit platforms verify `income >=
-  threshold` without collecting payslips, bank statements or salary history.
-- Initial customer: proptech, tenant-screening platform, rental platform or
-  fintech verifier that only needs an eligibility predicate.
-- Real today: Compact contract, issuer attestation circuit, Nest issuer API,
-  Next.js demo, mock buyer flow, localnet reset/deploy tooling, and localnet
-  E2E proof/read gate.
-- Blocked today: public preprod deploy/read and Lace live claim; `testnet:balance`
-  currently exits through the heap guard before wallet sync completes.
-- Next technical gates: funded preprod wallet sync, public preprod deploy,
-  browser/Lace proof generation, verifier read against the public contract, and
-  recorded demo with the mode clearly labeled.
+- One-liner: Gloam lets proptech teams verify `monthly income >= threshold`
+  without collecting raw salary records.
+- Initial customer: an invited proptech, tenant-screening, or rental-platform
+  operator that currently reviews payslips or bank statements.
+- Real today: Contract V1.1, request-scoped claims, issuer API, typed read client,
+  tested mock demo, reproducible localnet deploy, and real ZK E2E.
+- Not complete: authenticated verifier requests, Postgres persistence, holder
+  share links, complete API-led verification, and public preprod/Lace proof.
+- Next gate: MVP Sprint 2 adds the invited verifier portal and persisted request
+  lifecycle without moving private income or attestations into the database.

@@ -35,14 +35,25 @@ describe('demo UX accessibility guardrails', () => {
   });
 
   it('uses a real copy button for the verifier handoff key', () => {
-    expect(holder).toContain('aria-label="Copy public holder key"');
+    expect(holder).toContain('aria-label="Copy public claim key"');
     expect(holder).toContain('navigator.clipboard.writeText');
     expect(holder).not.toMatch(/<code[^>]*onClick/);
   });
 
-  it('keeps non-mock verification keyed by the public holder key', () => {
-    expect(verifier).toContain('paste public holder key (64-char hex)');
+  it('keys every verifier read by the exact public request claim', () => {
+    expect(verifier).toContain('paste public claim key (64-char hex)');
     expect(verifier).toContain('/^[0-9a-fA-F]{64}$/');
-    expect(verifier).toContain('lastHolderKey');
+    expect(verifier).toContain('lastClaimKey');
+    expect(verifier).toContain('getProvenClaim');
+  });
+
+  it('removes PIN from the identity and demo forms', () => {
+    expect(issuer).not.toMatch(/\bpin\b|parsePin|setPin/i);
+    expect(holder).not.toMatch(/\bpin\b|parsePin|setPin/i);
+  });
+
+  it('does not promise a threshold that the issued income may not satisfy', () => {
+    expect(issuer).not.toContain('thresholds like income &gt;= R$6,000');
+    expect(issuer).toContain('thresholds the credential satisfies');
   });
 });

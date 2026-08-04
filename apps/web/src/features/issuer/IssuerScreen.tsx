@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { useCredentialBackend } from '@/lib/CredentialBackendContext';
 import { friendlyErrorMessage } from '@/lib/friendlyErrors';
-import { parseAmount, parsePin, formatAmount } from '@/lib/format';
+import { parseAmount, formatAmount } from '@/lib/format';
 
 type Status =
   | { kind: 'idle' }
@@ -15,20 +15,18 @@ export function IssuerScreen() {
   const backend = useCredentialBackend();
   const [holderRef, setHolderRef] = useState('Ana Souza');
   const [income, setIncome] = useState('8500');
-  const [pin, setPin] = useState('4321');
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     const value = parseAmount(income);
-    const p = parsePin(pin);
-    if (!holderRef.trim() || value === null || value <= 0n || p === null) {
-      setStatus({ kind: 'error', message: 'Fill holder, income (> 0), and a 1-6 digit PIN.' });
+    if (!holderRef.trim() || value === null || value <= 0n) {
+      setStatus({ kind: 'error', message: 'Fill holder and income (> 0).' });
       return;
     }
     setStatus({ kind: 'loading' });
     try {
-      await backend.attest(holderRef, p, value);
+      await backend.attest(holderRef, value);
       setStatus({ kind: 'ok', holderRef: holderRef.trim(), value });
     } catch (err) {
       setStatus({ kind: 'error', message: friendlyErrorMessage(err, 'Failed to issue attestation.') });
@@ -67,17 +65,6 @@ export function IssuerScreen() {
             autoComplete="off"
           />
         </div>
-        <div className="field">
-          <label htmlFor="is-pin">Holder PIN</label>
-          <input
-            id="is-pin"
-            className="input"
-            inputMode="numeric"
-            value={pin}
-            onChange={(e) => setPin(e.target.value)}
-            autoComplete="off"
-          />
-        </div>
         <button className="btn" type="submit" disabled={loading}>
           {loading ? (<><span className="spinner" /> Signing</>) : <>Issue private income attestation</>}
         </button>
@@ -93,7 +80,7 @@ export function IssuerScreen() {
           <div className="result-title"><span className="status-mark ok">&#10003;</span> Income attested privately</div>
           <div className="result-body">
             <strong>{status.holderRef}</strong> now has a signed income credential. The value ({formatAmount(status.value)})
-            stays private; the holder can prove thresholds like income &gt;= R$6,000.
+            stays private; the holder can prove thresholds the credential satisfies.
           </div>
         </div>
       )}

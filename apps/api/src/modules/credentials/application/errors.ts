@@ -6,3 +6,13 @@ export class UnknownProviderError extends Error {
     this.name = 'UnknownProviderError';
   }
 }
+
+/** The legacy free-form issuer route is available only for the local demo. */
+export class DevIssuerDisabledError extends Error {
+  readonly code = 'DEV_ISSUER_DISABLED';
+
+  constructor() {
+    super('The development issuer route is disabled.');
+    this.name = 'DevIssuerDisabledError';
+  }
+}

@@ -1,67 +1,132 @@
 # Gloam Architecture
 
-## Product Boundary
+See [VISUAL_BLUEPRINT.md](./VISUAL_BLUEPRINT.md) for the complete visual map
+of product actors, flows, layers, stack, business rules, data boundaries, and
+MVP delivery status.
 
-Gloam is private proof-of-income for rental and credit eligibility. The first
-buyer is a B2B verifier: proptech, tenant-screening platform, rental platform or
-fintech workflow that only needs `income >= threshold`.
+## Scope
 
-The credential layer is a future direction, not the MVP headline.
+Gloam validates one proptech hypothesis:
+`monthly BRL income >= verifier threshold` can be proven without disclosing raw
+income or source documents. The contract is deliberately specific, not a
+general credential layer.
 
-## Stack
+Protocol money is integer BRL centavos. `incomeMinor` and `thresholdMinor` are
+`Uint<64>` values in Compact and decimal strings at JSON boundaries.
 
-- Monorepo: pnpm `9.12.3`, Node `>=22`.
-- Web: Next.js App Router in `apps/web`.
-- Issuer API: NestJS in `apps/api`.
-- Domain: `@gloam/domain`, framework-free TypeScript.
-- Contract: `@gloam/contract`, Compact/Midnight.
-- Proof/read modes: `mock`, `localnet`, `lace` behind `CredentialBackend`.
-- Tests: Vitest.
-- Boundaries: ESLint `boundaries` plus `no-restricted-imports`.
-- Gates: `corepack pnpm@9.12.3 verify`, `pnpm localnet:e2e`,
-  `pnpm testnet:address`, and `pnpm testnet:balance` before
-  `pnpm testnet:deploy`.
+## Contract V1.1 Flow
 
-## Package Boundaries
+1. The verifier creates a request with a fresh cryptographically random 32-byte
+   `requestScope`.
+2. The holder derives `claimKey = H(holderSecret, requestScope)`. A new scope
+   creates a different claim key.
+3. The issuer signs `[incomeMinor, claimCommitment(claimKey),
+   credentialType, validUntil]`.
+4. `proveIncomeAtLeast(requestScope, thresholdMinor)` verifies the registered
+   provider key, signature, type `MONTHLY_INCOME_BRL`, and predicate.
+5. The ledger inserts one request-scoped claim keyed by `claimKey`.
 
-- `packages/domain`: value objects, predicates, DTO schemas and domain errors.
-  It must not import API, web, contract, Nest, Next, React or Midnight runtime.
-- `packages/contract`: Compact contract, generated bindings, witnesses,
-  simulator tests and read client. It must not import API or UI frameworks.
-- `apps/api`: issuer service only. It signs attestations and exposes issuer
-  public data. It must not generate holder proofs and must not import web code.
-- `apps/web`: issuer, holder and verifier UI. Screens talk only to
-  `CredentialBackend`; they must not import the Nest API.
+The public claim is exactly `claimKey`, `thresholdMinor`, `credentialType`,
+`validUntil`, and `providerId`. Raw income, the holder secret, signature, and
+source documents remain private. Provider identity and registry data may be
+public.
 
-## Backend Modes
+Replay protection is claim/request scoped. There is no global holder key, PIN
+scope, or highest-threshold state.
 
-| Mode | Purpose | Status |
-|---|---|---|
-| `mock` | Stable demo and product validation | Green |
-| `localnet` | Real local Midnight proof through dev-holder routes | Green on 2026-07-11 after reset/deploy; typed verifier read confirmed threshold >= proof threshold |
-| `lace` | Browser proof path through Lace / DApp connector | Implemented, not claimed live until preprod is verified |
+## Policy Boundary
 
-## Process Rules
+Compact proves signed data and request-scoped replay; it does not have a trusted
+wall clock or the product's revocation/request database. `validUntil` is an
+exclusive Unix-seconds boundary, but the circuit can only require it to be
+positive.
 
-- Use `memory.md` as the source of product claims.
-- Keep the MVP focused on proof-of-income.
-- Do not claim "production ready", "testnet live", "Lace live" or "verifier
-  never knows issuer" until the relevant harness proves it.
-- Add tests with behavior changes, especially product claims, proof semantics
-  and localnet/Lace guardrails.
-- Do not edit Compact/contract behavior without a contract/domain test and a
-  harness run.
-- Keep generated ZK keys/zkir out of git; sync them into the web app with
-  `scripts/sync-zk-assets.mjs`.
+The verification API owns request metadata, expiry, revocation, token
+authorization, active Supabase-session validation, membership isolation, and
+final acceptance. Synthetic sandbox issuance is a development-only Ana fixture; it
+is disabled by default and is not a production issuer-authentication model. It
+signs the fixed Ana attestation before an atomic compare-and-set binds
+`claimKey`; signer failure or a concurrent revoke leaves the request unbound.
+The Sprint 3 `PublicClaimReader` port and Midnight infrastructure adapter:
 
-## Current Gates
+- load the expected request by claim key;
+- require exact equality for `claimKey`, `thresholdMinor`, `credentialType`,
+  `validUntil`, and `providerId`;
+- reject at `now >= validUntil` using server wall-clock time;
+- require the provider to remain registered; and
+- cap and deduplicate indexer reads; and
+- atomically persist the public result, observed network/contract/time, event,
+  and terminal `verified` state.
 
-- Mock/web gate: `corepack pnpm@9.12.3 --filter @gloam/web test`.
-- Full gate: `corepack pnpm@9.12.3 verify`.
-- Real local proof gate: `GLOAM_PROOF_TIMEOUT_MS=120000 pnpm localnet:e2e`;
-  current localnet status is green on the local `undeployed` stack after
-  `pnpm localnet:deploy` updated `.env.local`.
-- Preprod address gate: `pnpm testnet:address` prints the faucet address without
-  wallet sync.
-- Preprod sync gate: `pnpm testnet:balance` must pass before any
-  `pnpm testnet:deploy`; timeout or heap-guard exit keeps preprod blocked.
+A higher threshold is not a substitute for exact request metadata.
+
+## Current Boundaries
+
+- `packages/domain`: framework-free value objects and strict DTO schemas. It
+  cannot import app, React, Next, Nest, or Midnight runtime code.
+- `packages/contract`: Compact source, generated bindings, prover witnesses,
+  typed reads, and simulator tests. It cannot import API or web code.
+- `apps/api`: NestJS modular monolith with auth, private persistence,
+  verification lifecycle, and the sandbox issuer. It never generates holder
+  proofs.
+- `apps/web`: `/demo` remains isolated; `/login` and `/verifier` use a
+  server-only API client, while anonymous `/prove` uses holder-scoped product
+  ports and memory-only proof state.
+
+The current web `CredentialBackend`, its mock/localnet/Lace implementations,
+Lace `localStorage`, and the local `dev-holder` routes are `/demo`-only tools.
+They are never product architecture.
+
+Product `/verifier`, `/prove`, Supabase persistence, magic-link authentication,
+durable request state, expiry, revocation, proof submission, and API-owned chain
+confirmation are implemented for localnet. Injected-wallet discovery and proof
+adapters are implemented but remain unverified on public preprod.
+
+The holder performs wallet/localnet readiness checks before deriving a secret
+or requesting an attestation. Midnight proof adapters load only after that
+preflight. The dev-only local proof route is same-origin, single-flight,
+`undeployed`-only, time-bounded, and executes pinned local tooling with an
+allowlisted environment.
+
+## TDD And Generated Code
+
+- Begin a behavior change with a failing test in the owning package.
+- Contract behavior needs compiled simulator tests; domain/wire behavior needs
+  value-object and strict schema tests.
+- Keep signature message order identical in Compact and every signer adapter.
+- Do not hand-edit `packages/contract/src/managed`; regenerate it from Compact.
+- After a Compact change, compile and test before localnet work:
+
+```bash
+pnpm --filter @gloam/contract test:compile
+```
+
+The compile wrapper runs `COMPACT_BIN` when configured, runs `compact` directly
+off Windows, and otherwise maps the checkout into WSL and invokes `compact`
+there. It rejects versions other than the one recorded in managed metadata.
+Ignored proof assets are checked explicitly and generated on demand by the full
+localnet harness.
+
+## Validation Gates
+
+- Compiled simulator tests: green for Contract V1.1.
+- Contract V1.1 localnet: green on 2026-07-19 after clean reset/deploy and an
+  exact typed metadata read from a real proof.
+- Sprint 2 persistence/API: exercised against reset local Postgres by
+  `pnpm supabase:test`.
+- Sprint 2 browser flow: exercised through Mailpit magic links by
+  `pnpm supabase:e2e` on desktop and mobile.
+- Sprint 3 full product localnet: green on 2026-07-19 through
+  `pnpm mvp:localnet:e2e`, including three requests, one anonymous real proof,
+  API-owned exact claim read, atomic verification, and desktop/mobile QA.
+- Sprint 3.1: 115 web tests, 55 API unit tests, 11 real Postgres integration
+  tests, 24 tooling tests, and 21 desktop/mobile Playwright cases passed. One
+  separate product localnet Playwright journey passed with a real proof; see
+  `SPRINT3_1_QA.md`.
+- Preprod: address derivation passes; wallet sync hits the controlled 1800 MB
+  heap guard, so deploy/read remain blocked and unverified.
+- Lace live flow: blocked/unverified.
+
+The localnet E2E asserts exact claim metadata, not a greater-than-or-equal
+threshold or historical holder state. Rerun it after every contract or binding
+change before retaining green status.

@@ -1,20 +1,19 @@
-// SchnorrSignerAdapter — the issuer's Schnorr/Jubjub signer.
-//
-// The signing logic is byte-for-byte compatible with the in-circuit verifier:
-// it computes the challenge via `pureCircuits.schnorrChallenge` from the COMPILED
-// contract (@gloam/contract), so signatures verify inside the ZK proof.
-//
-// DEMO-GRADE key management: the secret lives in-process and is optionally cached
-// to a local file. In production it would be HSM-backed and access-controlled.
-import { GloamCredential } from '@gloam/contract';
+// The issuer's Schnorr/Jubjub signer. It uses the generated circuit helpers so
+// off-chain signatures are byte-for-byte compatible with in-circuit checks.
+// Key management is intentionally demo-grade for Sprint 1.
+import { GloamCredential, hexToBytes32 } from '@gloam/contract';
 import { ecMulGenerator, type JubjubPoint } from '@midnight-ntwrk/compact-runtime';
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
-import type { IssuerPublicKey, SignedAttestation, SignerPort } from '../../application/ports/signer.port.js';
+import type {
+  IssuerPublicKey,
+  SignAttestationCommand,
+  SignedAttestation,
+  SignerPort,
+} from '../../application/ports/signer.port.js';
 
 const { pureCircuits } = GloamCredential;
 
-// Jubjub curve subgroup order (scalar field).
 const JUBJUB_ORDER = 6554484396890773809930967563523245729705921265872317281365359162392183254199n;
 const TWO_248 = 452312848583266388373324160190187140051835877600158453279131187530910662656n;
 const DEFAULT_PROVIDER_ID = 1;
@@ -34,22 +33,38 @@ export class SchnorrSignerAdapter implements SignerPort {
     this.pk = kp.pk;
   }
 
-  getPublicKey(): IssuerPublicKey {
+  async getPublicKey(): Promise<IssuerPublicKey> {
     return { providerId: this.providerId, pk: { x: this.pk.x, y: this.pk.y } };
   }
 
-  sign(income: bigint, holderKeyHash: bigint): SignedAttestation {
-    const pk = ecMulGenerator(this.sk);
+  async sign(command: SignAttestationCommand): Promise<SignedAttestation> {
     const k = randomScalar();
-    const R = ecMulGenerator(k);
-    const msg: [bigint, bigint] = [income, holderKeyHash];
-    // The in-circuit verifier truncates the challenge to 248 bits (mod 2^248).
-    const cFull = pureCircuits.schnorrChallenge(R.x, R.y, pk.x, pk.y, msg);
-    const c = cFull % TWO_248;
-    const s = (((k + c * this.sk) % JUBJUB_ORDER) + JUBJUB_ORDER) % JUBJUB_ORDER;
+    const announcement = ecMulGenerator(k);
+    const holderCommitment = pureCircuits.claimCommitment(hexToBytes32(command.claimKey));
+    const message: [bigint, bigint, bigint, bigint] = [
+      command.incomeMinor,
+      holderCommitment,
+      command.credentialTypeCode,
+      command.validUntil,
+    ];
+    const challengeFull = pureCircuits.schnorrChallenge(
+      announcement.x,
+      announcement.y,
+      this.pk.x,
+      this.pk.y,
+      message,
+    );
+    // The in-circuit verifier truncates the challenge to 248 bits.
+    const challenge = challengeFull % TWO_248;
+    const response =
+      (((k + challenge * this.sk) % JUBJUB_ORDER) + JUBJUB_ORDER) % JUBJUB_ORDER;
+
     return {
       providerId: this.providerId,
-      signature: { announcement: { x: R.x, y: R.y }, response: s },
+      signature: {
+        announcement: { x: announcement.x, y: announcement.y },
+        response,
+      },
     };
   }
 
@@ -62,18 +77,19 @@ export class SchnorrSignerAdapter implements SignerPort {
           return { sk, pk: ecMulGenerator(sk) };
         }
       } catch {
-        // Corrupt/unreadable cache — mint a fresh key.
+        // Mint a fresh key when the optional cache is corrupt or unreadable.
       }
     }
+
     const sk = randomScalar();
-    const kp = { sk, pk: ecMulGenerator(sk) };
+    const keyPair = { sk, pk: ecMulGenerator(sk) };
     if (keyFile) {
       try {
         fs.writeFileSync(keyFile, JSON.stringify({ sk: sk.toString() }), { mode: 0o600 });
       } catch {
-        // Persistence is best-effort; in-memory is fine for the demo.
+        // Persistence is best-effort; in-memory signing is sufficient for the demo.
       }
     }
-    return kp;
+    return keyPair;
   }
 }

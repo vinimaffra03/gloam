@@ -6,7 +6,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": "22.x"
   },
   "packageManager": "pnpm@9.12.3",
   "scripts": {
@@ -14,19 +14,34 @@
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint .",
+    "test:tooling": "node --test scripts/mvp-localnet-e2e.test.mjs scripts/tooling.test.mjs packages/contract/scripts/compile-compact.test.mjs",
     "verify": "pnpm --filter @gloam/domain --filter @gloam/contract --filter @gloam/api build && pnpm typecheck && pnpm lint && pnpm test && pnpm --filter @gloam/web build",
     "contract:compile": "pnpm --filter @gloam/contract compact",
+    "midnight:artifact-preflight": "node scripts/midnight-artifact-preflight.mjs",
     "localnet:reset": "node scripts/localnet-sdk.mjs reset",
     "localnet:deploy": "node scripts/localnet-sdk.mjs deploy",
     "localnet:e2e": "node scripts/localnet-e2e.mjs",
+    "mvp:localnet:e2e": "node scripts/mvp-localnet-e2e.mjs",
+    "supabase:start": "node scripts/supabase-cli.mjs start",
+    "supabase:stop": "node scripts/supabase-cli.mjs stop",
+    "supabase:status": "node scripts/supabase-cli.mjs status",
+    "supabase:env": "node scripts/configure-supabase-local.mjs",
+    "supabase:reset": "node scripts/supabase-cli.mjs db reset --local",
+    "supabase:seed-pilot": "node scripts/seed-pilot.mjs",
+    "supabase:test": "node scripts/supabase-test.mjs",
+    "supabase:e2e": "node scripts/supabase-e2e.mjs",
+    "test:e2e": "playwright test",
     "testnet:address": "node packages/contract/scripts/testnet-sdk.mjs address",
     "testnet:balance": "node packages/contract/scripts/testnet-sdk.mjs balance",
     "testnet:deploy": "node packages/contract/scripts/testnet-sdk.mjs deploy"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "1.61.1",
     "eslint": "^10.6.0",
     "eslint-plugin-boundaries": "^6.0.2",
+    "midnight-wallet-cli": "0.4.1",
+    "supabase": "2.109.1",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.62.1"
   }

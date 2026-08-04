@@ -7,8 +7,7 @@ export const runtime = 'nodejs';
 
 const schema = z.object({
   holderRef: z.string().min(1),
-  pin: z.number().int().min(0).max(999999),
-  income: z.string().regex(/^\d+$/),
+  incomeMinor: z.string().regex(/^[1-9]\d*$/),
 });
 
 function logError(err: unknown): void {
@@ -25,8 +24,8 @@ export async function POST(req: Request): Promise<NextResponse> {
     return NextResponse.json({ error: 'invalid request body' }, { status: 400 });
   }
   try {
-    await devAttest(parsed.data.holderRef, parsed.data.pin, BigInt(parsed.data.income));
-    return NextResponse.json({ ok: true });
+    const result = await devAttest(parsed.data.holderRef, BigInt(parsed.data.incomeMinor));
+    return NextResponse.json({ ok: true, claimKey: result.claimKey });
   } catch (err) {
     logError(err);
     return NextResponse.json(

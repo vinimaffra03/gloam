@@ -1,19 +1,32 @@
-import { Body, Controller, Get, Inject, Post } from '@nestjs/common';
 import {
   issueAttestationRequestSchema,
-  type IssueAttestationRequest,
   type AttestationResponse,
+  type IssueAttestationRequest,
   type IssuerPublicKeyDTO,
 } from '@gloam/domain';
-import { IssueAttestationUseCase } from '../../application/use-cases/issue-attestation.use-case.js';
-import { SIGNER_PORT, type SignerPort } from '../../application/ports/signer.port.js';
+import { Body, Controller, Get, Inject, Post } from '@nestjs/common';
 import { ZodValidationPipe } from '../../../../shared/pipes/zod-validation.pipe.js';
+import { GetIssuerPublicKeyUseCase } from '../../application/use-cases/get-issuer-public-key.use-case.js';
+import { DevIssuerDisabledError } from '../../application/errors.js';
+import {
+  IssueAttestationUseCase,
+  type IssueAttestationInput,
+  type IssuedAttestation,
+} from '../../application/use-cases/issue-attestation.use-case.js';
+
+export function isDevIssuerEnabled(environment: NodeJS.ProcessEnv): boolean {
+  const localRuntime =
+    environment.NODE_ENV === 'development' || environment.NODE_ENV === 'test';
+  return localRuntime && environment.GLOAM_DEV_ISSUER_ENABLED === 'true';
+}
 
 @Controller()
 export class CredentialsController {
   constructor(
-    private readonly issue: IssueAttestationUseCase,
-    @Inject(SIGNER_PORT) private readonly signer: SignerPort,
+    @Inject(IssueAttestationUseCase)
+    private readonly issueAttestation: IssueAttestationUseCase,
+    @Inject(GetIssuerPublicKeyUseCase)
+    private readonly getIssuerPublicKey: GetIssuerPublicKeyUseCase,
   ) {}
 
   @Get('health')
@@ -21,23 +34,47 @@ export class CredentialsController {
     return { ok: true };
   }
 
-  // The issuer's public key, so the contract admin can `registerProvider` it and
-  // holders know which key their attestation is signed under.
   @Get('issuer/public-key')
-  publicKey(): IssuerPublicKeyDTO {
-    const key = this.signer.getPublicKey();
-    return { providerId: key.providerId, pk: { x: key.pk.x.toString(), y: key.pk.y.toString() } };
+  async publicKey(): Promise<IssuerPublicKeyDTO> {
+    const key = await this.getIssuerPublicKey.execute();
+    return {
+      providerId: key.providerId,
+      pk: { x: key.pk.x.toString(), y: key.pk.y.toString() },
+    };
   }
 
-  // Sign an income attestation: msg = [income, holderKeyHash]. Income is never stored.
   @Post('attest')
-  attest(
+  async attest(
     @Body(new ZodValidationPipe(issueAttestationRequestSchema)) body: IssueAttestationRequest,
-  ): AttestationResponse {
-    const income = BigInt(body.income);
-    const holderKeyHash = BigInt(body.holderKeyHash);
-    return body.providerId === undefined
-      ? this.issue.execute({ income, holderKeyHash })
-      : this.issue.execute({ income, holderKeyHash, providerId: body.providerId });
+  ): Promise<AttestationResponse> {
+    if (!isDevIssuerEnabled(process.env)) {
+      throw new DevIssuerDisabledError();
+    }
+    const input: IssueAttestationInput = {
+      incomeMinor: BigInt(body.incomeMinor),
+      claimKey: body.claimKey,
+      credentialType: body.credentialType,
+      validUntil: BigInt(body.validUntil),
+      ...(body.providerId === undefined ? {} : { providerId: body.providerId }),
+    };
+    const attestation = await this.issueAttestation.execute(input);
+    return this.toResponse(attestation);
+  }
+
+  private toResponse(attestation: IssuedAttestation): AttestationResponse {
+    return {
+      providerId: attestation.providerId,
+      incomeMinor: attestation.incomeMinor.toString(),
+      claimKey: attestation.claimKey,
+      credentialType: attestation.credentialType,
+      validUntil: attestation.validUntil.toString(),
+      signature: {
+        announcement: {
+          x: attestation.signature.announcement.x.toString(),
+          y: attestation.signature.announcement.y.toString(),
+        },
+        response: attestation.signature.response.toString(),
+      },
+    };
   }
 }

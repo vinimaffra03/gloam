@@ -1,26 +1,26 @@
-// Port (interface) the application depends on — implemented in infrastructure.
-// The API is the ISSUER: it SIGNS attestations. It never generates ZK proofs
-// (that happens client-side, in the holder's wallet + proof server).
-
 export interface IssuerPublicKey {
-  providerId: number;
-  pk: { x: bigint; y: bigint };
+  readonly providerId: number;
+  readonly pk: { readonly x: bigint; readonly y: bigint };
+}
+
+export interface SignAttestationCommand {
+  readonly incomeMinor: bigint;
+  readonly claimKey: string;
+  readonly credentialTypeCode: bigint;
+  readonly validUntil: bigint;
 }
 
 export interface SignedAttestation {
-  providerId: number;
-  signature: {
-    announcement: { x: bigint; y: bigint };
-    response: bigint;
+  readonly providerId: number;
+  readonly signature: {
+    readonly announcement: { readonly x: bigint; readonly y: bigint };
+    readonly response: bigint;
   };
 }
 
 export interface SignerPort {
-  /** The issuer's registered Jubjub public key. */
-  getPublicKey(): IssuerPublicKey;
-  /** Schnorr-sign the 2-field message [income, holderKeyHash]. */
-  sign(income: bigint, holderKeyHash: bigint): SignedAttestation;
+  getPublicKey(): Promise<IssuerPublicKey>;
+  sign(command: SignAttestationCommand): Promise<SignedAttestation>;
 }
 
-/** DI token for the signer port. */
 export const SIGNER_PORT = Symbol('SignerPort');

@@ -11,7 +11,7 @@ type Tab = 'issuer' | 'holder' | 'verifier';
 export function AppShell() {
   const backend = useCredentialBackend();
   const [tab, setTab] = useState<Tab>('issuer');
-  const [lastHolderKey, setLastHolderKey] = useState<string | undefined>(undefined);
+  const [lastClaimKey, setLastClaimKey] = useState<string | undefined>(undefined);
   const onChain = backend.modeLabel.includes('on-chain');
   const tabs: Array<{ id: Tab; label: string }> = [
     { id: 'issuer', label: '01 Issuer' },
@@ -73,10 +73,10 @@ export function AppShell() {
         <IssuerScreen />
       </div>
       <div id="panel-holder" role="tabpanel" aria-labelledby="tab-holder" hidden={tab !== 'holder'}>
-        <HolderScreen onProofGenerated={setLastHolderKey} />
+        <HolderScreen onProofGenerated={setLastClaimKey} />
       </div>
       <div id="panel-verifier" role="tabpanel" aria-labelledby="tab-verifier" hidden={tab !== 'verifier'}>
-        <VerifierScreen {...(lastHolderKey ? { lastHolderKey } : {})} />
+        <VerifierScreen {...(lastClaimKey ? { lastClaimKey } : {})} />
       </div>
     </div>
   );

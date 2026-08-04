@@ -9,11 +9,7 @@
 // Privacy: the holder's witness data (income, issuer signature, secret) lives in
 // the in-memory private state + localStorage on the holder's machine. It feeds
 // the local proof generation and never reaches the issuer or any Gloam server.
-import {
-  type ContractAddress,
-  transientHash,
-  CompactTypeBytes,
-} from '@midnight-ntwrk/midnight-js-protocol/compact-runtime';
+import type { ContractAddress } from '@midnight-ntwrk/midnight-js-protocol/compact-runtime';
 import * as ledgerNs from '@midnight-ntwrk/midnight-js-protocol/ledger';
 import type { InitialAPI, ConnectedAPI, Configuration } from '@midnight-ntwrk/dapp-connector-api';
 import type {
@@ -28,13 +24,18 @@ import { indexerPublicDataProvider } from '@midnight-ntwrk/midnight-js-indexer-p
 import { setNetworkId } from '@midnight-ntwrk/midnight-js-network-id';
 import { findDeployedContract, submitCallTx } from '@midnight-ntwrk/midnight-js-contracts';
 import { CompiledContract } from '@midnight-ntwrk/midnight-js-protocol/compact-js';
-import { GloamCredential, witnesses, type GloamPrivateState } from '@gloam/contract';
+import {
+  GloamCredential,
+  deriveClaimIdentity,
+  witnesses,
+  type GloamPrivateState,
+  type GloamPublicIncomeClaim,
+} from '@gloam/contract';
 
 type GloamContract = GloamCredential.Contract<GloamPrivateState>;
 export type GloamCircuitKeys = 'proveIncomeAtLeast' | 'registerProvider' | 'removeProvider';
 
 const PRIVATE_STATE_ID = 'gloamCredentialPrivateState';
-const bytes32Type = new CompactTypeBytes(32);
 
 export function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -46,14 +47,9 @@ export function hexToBytes(hex: string): Uint8Array {
   return new Uint8Array(matches.map((byte) => parseInt(byte, 16)));
 }
 
-/** Derive the holder's public identity with the SAME pure circuits the circuit runs. */
-export function deriveHolder(userSecret: Uint8Array, pin: bigint): {
-  publicKey: Uint8Array;
-  publicKeyHex: string;
-  keyHash: bigint;
-} {
-  const publicKey = GloamCredential.pureCircuits.deriveUserPublicKey(userSecret, pin);
-  return { publicKey, publicKeyHex: bytesToHex(publicKey), keyHash: transientHash(bytes32Type, publicKey) };
+/** Derive the exact request claim key with the same pure circuits as the contract. */
+export function deriveClaim(userSecret: Uint8Array, requestScope: Uint8Array) {
+  return deriveClaimIdentity(userSecret, requestScope);
 }
 
 // In-memory private state provider implementing the full PrivateStateProvider
@@ -232,12 +228,12 @@ export async function openLaceSession(options: {
   };
 }
 
-/** Submit the real ZK proof: income >= threshold, revealing only the threshold. */
+/** Submit the real ZK proof and publish the threshold plus request metadata. */
 export async function proveIncomeAtLeast(
   session: LaceSession,
   privateState: GloamPrivateState,
-  pin: bigint,
-  threshold: bigint,
+  requestScope: Uint8Array,
+  thresholdMinor: bigint,
 ): Promise<{ txId: string; blockHeight: number }> {
   session.onFlow?.('Generating the ZK proof (this can take up to 1 min)...');
   await session.privateStateProvider.set(PRIVATE_STATE_ID, privateState);
@@ -246,27 +242,27 @@ export async function proveIncomeAtLeast(
     compiledContract: session.compiledContract,
     contractAddress: session.contractAddress,
     circuitId: 'proveIncomeAtLeast' as GloamCircuitKeys,
-    args: [pin, threshold] as [bigint, bigint],
+    args: [requestScope, thresholdMinor] as [Uint8Array, bigint],
     privateStateId: PRIVATE_STATE_ID,
   });
   session.onFlow?.(undefined);
   return { txId: String(finalized.public.txId), blockHeight: Number(finalized.public.blockHeight) };
 }
 
-/** Wallet-free public read: the proven threshold for a holder key, or null. */
-export async function readProvenThreshold(options: {
+/** Wallet-free public read of one exact request claim. */
+export async function readClaim(options: {
   indexerUri: string;
   indexerWsUri: string;
   networkId: string;
   contractAddress: string;
-  holderKeyHex: string;
-}): Promise<bigint | null> {
+  claimKeyHex: string;
+}): Promise<GloamPublicIncomeClaim | null> {
   setNetworkId(options.networkId);
   const publicDataProvider = indexerPublicDataProvider(options.indexerUri, options.indexerWsUri);
   const contractState = await publicDataProvider.queryContractState(options.contractAddress);
   if (!contractState) return null;
   const state = GloamCredential.ledger(contractState.data);
-  const key = hexToBytes(options.holderKeyHex);
-  if (key.length !== 32 || !state.provenThreshold.member(key)) return null;
-  return state.provenThreshold.lookup(key);
+  const key = hexToBytes(options.claimKeyHex);
+  if (key.length !== 32 || !state.provenClaims.member(key)) return null;
+  return state.provenClaims.lookup(key);
 }

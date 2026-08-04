@@ -10,6 +10,7 @@
 // Guardrails:
 //   GLOAM_TESTNET_SYNC_TIMEOUT_MS caps wallet sync waits (default 120000).
 //   GLOAM_TESTNET_HEAP_ABORT_MB exits before V8 OOM (default 1800).
+//   GLOAM_ALLOW_TESTNET_DEPLOY=true is required to deploy outside `undeployed`.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
@@ -23,6 +24,7 @@ import {
 import * as ledger from '@midnight-ntwrk/midnight-js-protocol/ledger';
 import { setNetworkId } from '@midnight-ntwrk/midnight-js-network-id';
 import * as Rx from 'rxjs';
+import { assertNetworkDeployAllowed } from '../../../scripts/network-deploy-guard.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const contractDir = join(__dirname, '..');
@@ -363,7 +365,9 @@ async function runDeploy(ctx, address) {
 
   const privateStateId = 'gloamCredentialPrivateState';
   const initialPrivateState = {
-    accruedIncome: 0n,
+    incomeMinor: 0n,
+    credentialType: 1n,
+    validUntil: 1n,
     attestationSignature: { announcement: { x: 0n, y: 0n }, response: 0n },
     attestationProviderId: 0n,
     userSecretKey: adminSecret,
@@ -418,6 +422,7 @@ async function runDeploy(ctx, address) {
 async function main() {
   setNetworkId(config.networkId);
   console.error(`[gloam] network=${config.networkId} wallet=${walletName} command=${command}`);
+  assertNetworkDeployAllowed(command, config.networkId, env);
 
   const seedHex = loadSeedHex();
   const address = deriveAddress(seedHex);

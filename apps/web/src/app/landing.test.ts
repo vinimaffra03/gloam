@@ -8,9 +8,10 @@ const demo = readFileSync(join(appDir, 'demo', 'page.tsx'), 'utf8');
 
 describe('public proof-of-income positioning', () => {
   it('leads with the purple landing proof-of-income wedge', () => {
-    expect(landing).toContain('Private proof-of-income for rentals and credit');
+    expect(landing).toContain('Private proof-of-income for rental eligibility');
     expect(landing).toContain('Proptech or tenant screening');
-    expect(landing).toContain('Only the result is revealed: income &ge; threshold');
+    expect(landing).toContain('Raw income stays hidden; the public claim contains the threshold and request metadata.');
+    expect(landing).not.toContain('Only the result is revealed');
     expect(landing).toContain('Run the demo');
   });
 

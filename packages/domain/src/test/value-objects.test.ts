@@ -28,8 +28,9 @@ describe('value objects', () => {
     expect(() => AttributeValue.of(-5n)).toThrow(InvalidAttributeValueError);
   });
 
-  it('CredentialType.Income is a known type', () => {
-    expect(isCredentialType(CredentialType.Income)).toBe(true);
+  it('MONTHLY_INCOME_BRL is the only known credential type', () => {
+    expect(isCredentialType(CredentialType.MONTHLY_INCOME_BRL)).toBe(true);
     expect(isCredentialType(999)).toBe(false);
+    expect(isCredentialType('INCOME')).toBe(false);
   });
 });

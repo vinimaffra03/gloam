@@ -94,7 +94,7 @@ export default function Landing() {
 
       <section className="lp-hero">
         <div className="lp-hero-copy">
-          <h1>Private proof-of-income for rentals and credit</h1>
+          <h1>Private proof-of-income for rental eligibility</h1>
           <p>
             Renters prove they meet an income requirement without sharing payslips,
             bank statements, or salary history.
@@ -139,7 +139,7 @@ export default function Landing() {
           <span className="lp-step-label">Holder</span>
           <span className="lp-map-orb lp-map-orb-main"><Icon name="user" /></span>
           <b>Renter</b>
-          <p>Generates a threshold proof and presents only the eligibility result.</p>
+          <p>Generates a threshold proof and presents the eligibility result with request metadata.</p>
         </div>
         <div className="lp-map-step">
           <span className="lp-step-label">Verifier</span>
@@ -153,12 +153,12 @@ export default function Landing() {
           <i><Icon name="check" /></i>
           <span />
         </div>
-        <p className="lp-result-copy">Only the result is revealed: income &ge; threshold</p>
+        <p className="lp-result-copy">Raw income stays hidden; the public claim contains the threshold and request metadata.</p>
       </section>
 
       <section className="lp-band lp-built">
         <div className="lp-band-copy">
-          <h2>Built for rental and credit eligibility</h2>
+          <h2>Built for rental eligibility</h2>
           <p>
             Gloam enables privacy-preserving income verification so platforms can make
             decisions with less friction and more trust.
@@ -237,8 +237,8 @@ export default function Landing() {
           <div>
             <i><Icon name="check" /></i>
             <span>
-              <b>Data stays private</b>
-              <p>Zero-knowledge proofs ensure only the outcome is disclosed.</p>
+              <b>Raw data stays private</b>
+              <p>The proof discloses the threshold and request metadata, not the source record.</p>
             </span>
           </div>
           <div>

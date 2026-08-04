@@ -51,7 +51,7 @@ module schnorr {
            "Invalid attestation signature");
   }
 
-  // Off-chain signing helper for a 2-field message ([income, holderKeyHash]).
+  // Off-chain signing helper for the four-field attestation message.
   // Returns the full transientHash output; the signer truncates to 248 bits
   // (mod 2^248) to match schnorrVerify's challenge reduction.
   export pure circuit schnorrChallenge(
@@ -59,10 +59,10 @@ module schnorr {
                         ann_y: Field,
                         pk_x: Field,
                         pk_y: Field,
-                        msg: Vector<2, Field>
+                        msg: Vector<4, Field>
                         ): Field {
-    return transientHash<SchnorrHashInput<2>>(
-              SchnorrHashInput<2> { ann_x: ann_x, ann_y: ann_y, pk_x: pk_x, pk_y: pk_y, msg: msg }
+    return transientHash<SchnorrHashInput<4>>(
+              SchnorrHashInput<4> { ann_x: ann_x, ann_y: ann_y, pk_x: pk_x, pk_y: pk_y, msg: msg }
               );
   }
 }

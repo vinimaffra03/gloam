@@ -1,24 +1,42 @@
-// LaceCredentialBackend — production-path implementation of the seam:
-// the ZK proof is generated IN THE BROWSER (holder machine) via the proof
-// server configured in the Lace wallet. Witness data lives in localStorage +
-// in-memory private state and never touches any Gloam server.
-//
-// The chain module is dynamic-imported on first use so SSR/builds never load WASM.
+// DEMO-ONLY Lace adapter. Proofs run in the browser through the wallet-provided
+// proof server. Browser persistence here is demo scaffolding, not product state.
 import {
   BelowThresholdError,
   NoAttestationError,
   ProofReplayError,
+  attestationResponseSchema,
+  credentialTypeToCode,
 } from '@gloam/domain';
-import type { CredentialBackend, ProveResult } from './backend';
 import type { GloamPrivateState } from '@gloam/contract';
+import type {
+  AttestResult,
+  CredentialBackend,
+  DemoPublicIncomeClaim,
+  ProveResult,
+} from './backend';
+import {
+  DEMO_CREDENTIAL_TYPE,
+  DEMO_PROVIDER_ID,
+  createDemoValidUntil,
+  credentialTypeFromLedger,
+  majorToMinorUnits,
+  minorToMajorUnits,
+  normalizeClaimKey,
+  randomRequestScope,
+} from './demoContract';
 
 type ChainModule = typeof import('./lace/chain');
+type ChainLoader = () => Promise<ChainModule>;
 
 const SECRET_KEY = 'gloam:holder-secret';
 const ATTESTATION_PREFIX = 'gloam:attestation:';
 
 interface StoredAttestation {
-  income: string;
+  incomeMinor: string;
+  requestScope: string;
+  claimKey: string;
+  credentialType: typeof DEMO_CREDENTIAL_TYPE;
+  validUntil: string;
   providerId: number;
   annX: string;
   annY: string;
@@ -30,9 +48,9 @@ function issuerApiUrl(): string {
 }
 
 function contractAddress(): string {
-  const addr = process.env.NEXT_PUBLIC_MIDNIGHT_CONTRACT_ADDRESS;
-  if (!addr) throw new Error('NEXT_PUBLIC_MIDNIGHT_CONTRACT_ADDRESS is not configured.');
-  return addr;
+  const address = process.env.NEXT_PUBLIC_MIDNIGHT_CONTRACT_ADDRESS;
+  if (!address) throw new Error('NEXT_PUBLIC_MIDNIGHT_CONTRACT_ADDRESS is not configured.');
+  return address;
 }
 
 function networkId(): string {
@@ -40,86 +58,115 @@ function networkId(): string {
 }
 
 function indexerUris(): { indexerUri: string; indexerWsUri: string } {
-  const ws =
-    process.env.NEXT_PUBLIC_MIDNIGHT_INDEXER_WS_URL ?? 'wss://indexer.preprod.midnight.network/api/v4/graphql/ws';
-  return { indexerWsUri: ws, indexerUri: ws.replace(/^ws/, 'http').replace(/\/ws$/, '') };
+  const indexerWsUri = process.env.NEXT_PUBLIC_MIDNIGHT_INDEXER_WS_URL
+    ?? 'wss://indexer.preprod.midnight.network/api/v4/graphql/ws';
+  return {
+    indexerWsUri,
+    indexerUri: indexerWsUri.replace(/^ws/, 'http').replace(/\/ws$/, ''),
+  };
 }
 
-function attestationKey(holderRef: string, pin: number): string {
-  return `${ATTESTATION_PREFIX}${holderRef.trim().toLowerCase()}#${pin}`;
+function attestationKey(holderRef: string): string {
+  return `${ATTESTATION_PREFIX}${holderRef.trim().toLowerCase()}`;
 }
 
 export class LaceCredentialBackend implements CredentialBackend {
+  readonly demoOnly = true as const;
   readonly modeLabel = `lace · ${networkId()}`;
 
+  readonly #chainLoader: ChainLoader;
   #chain: ChainModule | null = null;
   #session: import('./lace/chain').LaceSession | null = null;
   #flowListener: ((message: string | undefined) => void) | undefined;
+
+  constructor(chainLoader: ChainLoader = async () => await import('./lace/chain')) {
+    this.#chainLoader = chainLoader;
+  }
 
   setFlowListener(listener: (message: string | undefined) => void): void {
     this.#flowListener = listener;
   }
 
   async #loadChain(): Promise<ChainModule> {
-    if (!this.#chain) {
-      this.#chain = await import('./lace/chain');
-    }
+    if (!this.#chain) this.#chain = await this.#chainLoader();
     return this.#chain;
   }
 
-  // Holder secret: generated once per browser, persisted in localStorage.
-  // Demo-grade; a product would keep this in encrypted storage / passkey-gated.
+  // Demo-grade only: a product holder secret belongs in protected wallet storage.
   #holderSecret(chain: ChainModule): Uint8Array {
     const existing = window.localStorage.getItem(SECRET_KEY);
-    if (existing && /^[0-9a-f]{64}$/.test(existing)) {
-      return chain.hexToBytes(existing);
-    }
-    const fresh = new Uint8Array(32);
-    crypto.getRandomValues(fresh);
+    if (existing && /^[0-9a-f]{64}$/.test(existing)) return chain.hexToBytes(existing);
+
+    const fresh = globalThis.crypto.getRandomValues(new Uint8Array(32));
     window.localStorage.setItem(SECRET_KEY, chain.bytesToHex(fresh));
     return fresh;
   }
 
-  async attest(holderRef: string, pin: number, value: bigint): Promise<void> {
+  async attest(holderRef: string, incomeMajor: bigint): Promise<AttestResult> {
     const chain = await this.#loadChain();
-    const holder = chain.deriveHolder(this.#holderSecret(chain), BigInt(pin));
+    const secret = this.#holderSecret(chain);
+    const requestScope = randomRequestScope();
+    const identity = chain.deriveClaim(secret, requestScope);
+    const incomeMinor = majorToMinorUnits(incomeMajor);
+    const validUntil = createDemoValidUntil();
 
-    const res = await fetch(`${issuerApiUrl()}/attest`, {
+    const response = await fetch(`${issuerApiUrl()}/attest`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        income: value.toString(),
-        holderKeyHash: holder.keyHash.toString(),
-        providerId: 1,
+        incomeMinor: incomeMinor.toString(),
+        claimKey: identity.claimKeyHex,
+        credentialType: DEMO_CREDENTIAL_TYPE,
+        validUntil: validUntil.toString(),
+        providerId: DEMO_PROVIDER_ID,
       }),
     });
-    if (!res.ok) throw new Error(`Issuer API /attest failed: ${res.status} ${await res.text()}`);
-    const attestation = (await res.json()) as {
-      providerId: number;
-      signature: { announcement: { x: string; y: string }; response: string };
-    };
+    if (!response.ok) {
+      throw new Error(`Issuer API /attest failed: ${response.status} ${await response.text()}`);
+    }
+    const attestation = attestationResponseSchema.parse(await response.json());
+    if (
+      attestation.incomeMinor !== incomeMinor.toString()
+      || attestation.claimKey !== identity.claimKeyHex
+      || attestation.credentialType !== DEMO_CREDENTIAL_TYPE
+      || attestation.validUntil !== validUntil.toString()
+    ) {
+      throw new Error('Issuer API returned attestation metadata that does not match the request.');
+    }
 
     const record: StoredAttestation = {
-      income: value.toString(),
+      incomeMinor: attestation.incomeMinor,
+      requestScope: chain.bytesToHex(requestScope),
+      claimKey: attestation.claimKey,
+      credentialType: attestation.credentialType,
+      validUntil: attestation.validUntil,
       providerId: attestation.providerId,
       annX: attestation.signature.announcement.x,
       annY: attestation.signature.announcement.y,
       response: attestation.signature.response,
     };
-    window.localStorage.setItem(attestationKey(holderRef, pin), JSON.stringify(record));
+    window.localStorage.setItem(attestationKey(holderRef), JSON.stringify(record));
+    return { claimKey: identity.claimKeyHex };
   }
 
-  async proveAtLeast(holderRef: string, pin: number, threshold: bigint): Promise<ProveResult> {
-    const raw = window.localStorage.getItem(attestationKey(holderRef, pin));
+  async proveAtLeast(holderRef: string, thresholdMajor: bigint): Promise<ProveResult> {
+    const raw = window.localStorage.getItem(attestationKey(holderRef));
     if (!raw) throw new NoAttestationError();
     const record = JSON.parse(raw) as StoredAttestation;
     const chain = await this.#loadChain();
+    const requestScope = chain.hexToBytes(record.requestScope);
+    if (requestScope.length !== 32) throw new NoAttestationError();
 
     const secret = this.#holderSecret(chain);
-    const holder = chain.deriveHolder(secret, BigInt(pin));
+    const identity = chain.deriveClaim(secret, requestScope);
+    if (identity.claimKeyHex !== normalizeClaimKey(record.claimKey)) {
+      throw new NoAttestationError();
+    }
 
     const privateState: GloamPrivateState = {
-      accruedIncome: BigInt(record.income),
+      incomeMinor: BigInt(record.incomeMinor),
+      credentialType: BigInt(credentialTypeToCode(record.credentialType)),
+      validUntil: BigInt(record.validUntil),
       attestationSignature: {
         announcement: { x: BigInt(record.annX), y: BigInt(record.annY) },
         response: BigInt(record.response),
@@ -133,31 +180,47 @@ export class LaceCredentialBackend implements CredentialBackend {
         networkId: networkId(),
         contractAddress: contractAddress(),
         initialPrivateState: privateState,
-        onFlow: (m) => this.#flowListener?.(m),
+        onFlow: (message) => this.#flowListener?.(message),
       });
     }
 
     try {
-      await chain.proveIncomeAtLeast(this.#session, privateState, BigInt(pin), threshold);
+      await chain.proveIncomeAtLeast(
+        this.#session,
+        privateState,
+        requestScope,
+        majorToMinorUnits(thresholdMajor),
+      );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (/below requested threshold|failed assert/i.test(message)) throw new BelowThresholdError();
-      if (/already issued/i.test(message)) throw new ProofReplayError();
+      if (/already issued|already proven|already exists|Claim already/i.test(message)) {
+        throw new ProofReplayError();
+      }
       throw err;
     }
-    return { holderKey: holder.publicKeyHex };
+    return { claimKey: identity.claimKeyHex };
   }
 
-  async getProvenThreshold(holderKeyHex: string): Promise<bigint | null> {
+  async getProvenClaim(claimKey: string): Promise<DemoPublicIncomeClaim | null> {
     const address = contractAddress();
+    const normalized = normalizeClaimKey(claimKey);
     const chain = await this.#loadChain();
     const { indexerUri, indexerWsUri } = indexerUris();
-    return chain.readProvenThreshold({
+    const claim = await chain.readClaim({
       indexerUri,
       indexerWsUri,
       networkId: networkId(),
       contractAddress: address,
-      holderKeyHex,
+      claimKeyHex: normalized,
     });
+    if (claim === null) return null;
+    return {
+      claimKey: normalized,
+      thresholdMajor: minorToMajorUnits(claim.thresholdMinor),
+      credentialType: credentialTypeFromLedger(claim.credentialType),
+      validUntil: claim.validUntil,
+      providerId: Number(claim.providerId),
+    };
   }
 }

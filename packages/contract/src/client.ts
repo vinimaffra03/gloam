@@ -1,40 +1,34 @@
-// Gloam typed contract client.
-//
-// Read-side: queries the PUBLIC ledger through the Midnight indexer — no wallet
-// needed, no private data involved. Works in Node today; the same code path is
-// browser-compatible (fetch/ws based) and is the base for the Lace-mode backend.
-//
-// Identity: derives the holder's public key / key-hash with the SAME pure
-// circuits the contract runs in-circuit, so bytes match exactly.
+// Typed, wallet-free read helpers for the Gloam public contract state.
 // SPDX-License-Identifier: Apache-2.0
 
 import { indexerPublicDataProvider } from '@midnight-ntwrk/midnight-js-indexer-public-data-provider';
 import { setNetworkId } from '@midnight-ntwrk/midnight-js-network-id';
-import { CompactTypeBytes, transientHash } from '@midnight-ntwrk/compact-runtime';
 import { ledger, pureCircuits, type Ledger } from './managed/credential/contract/index.js';
 
-const bytes32Type = new CompactTypeBytes(32);
-
-// midnight-js 4.x network ids are plain strings (e.g. 'undeployed', 'testnet').
 export type GloamNetwork = 'undeployed' | 'testnet' | 'preprod';
 
 export interface GloamClientConfig {
-  /** Indexer HTTP GraphQL endpoint, e.g. http://localhost:8088/api/v4/graphql */
   indexerUri: string;
-  /** Indexer WS GraphQL endpoint, e.g. ws://localhost:8088/api/v4/graphql/ws */
   indexerWsUri: string;
   network: GloamNetwork;
 }
 
-export interface HolderIdentity {
-  publicKey: Uint8Array;
-  publicKeyHex: string;
-  /** transientHash of the public key — what the issuer signs over. */
-  keyHash: bigint;
+export interface ClaimIdentity {
+  claimKey: Uint8Array;
+  claimKeyHex: string;
+  /** Field signed by the issuer; derived from the public request claim key. */
+  holderCommitment: bigint;
+}
+
+export interface GloamPublicIncomeClaim {
+  thresholdMinor: bigint;
+  credentialType: bigint;
+  validUntil: bigint;
+  providerId: bigint;
 }
 
 export function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 export function hexToBytes32(hex: string): Uint8Array {
@@ -42,24 +36,32 @@ export function hexToBytes32(hex: string): Uint8Array {
   if (!/^[0-9a-f]{64}$/.test(clean)) {
     throw new Error('Expected a 32-byte value encoded as 64 hex characters');
   }
+
   const bytes = new Uint8Array(32);
-  for (let i = 0; i < 32; i += 1) {
-    bytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  for (let index = 0; index < bytes.length; index += 1) {
+    bytes[index] = Number.parseInt(clean.slice(index * 2, index * 2 + 2), 16);
   }
   return bytes;
 }
 
-/** Derive the holder's on-chain identity from their secret + PIN (all local). */
-export function deriveHolderIdentity(userSecret: Uint8Array, pin: bigint): HolderIdentity {
-  const publicKey = pureCircuits.deriveUserPublicKey(userSecret, pin);
+/** Derive one unlinkable public claim key from a holder secret and request scope. */
+export function deriveClaimIdentity(
+  userSecret: Uint8Array,
+  requestScope: Uint8Array,
+): ClaimIdentity {
+  if (userSecret.length !== 32 || requestScope.length !== 32) {
+    throw new Error('userSecret and requestScope must each be exactly 32 bytes');
+  }
+
+  const claimKey = pureCircuits.deriveClaimKey(userSecret, requestScope);
   return {
-    publicKey,
-    publicKeyHex: bytesToHex(publicKey),
-    keyHash: transientHash(bytes32Type, publicKey),
+    claimKey,
+    claimKeyHex: bytesToHex(claimKey),
+    holderCommitment: pureCircuits.claimCommitment(claimKey),
   };
 }
 
-/** Public-ledger read client (indexer-backed; wallet-free; privacy-neutral). */
+/** Public-ledger read client. It needs an indexer, never a wallet or private data. */
 export class GloamReadClient {
   private readonly provider: ReturnType<typeof indexerPublicDataProvider>;
 
@@ -68,25 +70,23 @@ export class GloamReadClient {
     this.provider = indexerPublicDataProvider(config.indexerUri, config.indexerWsUri);
   }
 
-  /** Decoded public ledger of the credential contract, or null if not found. */
   async readLedger(contractAddress: string): Promise<Ledger | null> {
     const state = await this.provider.queryContractState(contractAddress);
     return state == null ? null : ledger(state.data);
   }
 
-  /**
-   * The highest threshold this holder has publicly proven, or null.
-   * Accepts the holder public key as bytes or hex. Never returns the attribute
-   * value — the ledger simply does not contain it.
-   */
-  async readProvenThreshold(
+  /** Read the exact public claim for one verification request, or null. */
+  async readClaim(
     contractAddress: string,
-    holderKey: Uint8Array | string,
-  ): Promise<bigint | null> {
-    const key = typeof holderKey === 'string' ? hexToBytes32(holderKey) : holderKey;
+    claimKey: Uint8Array | string,
+  ): Promise<GloamPublicIncomeClaim | null> {
+    const key = typeof claimKey === 'string' ? hexToBytes32(claimKey) : claimKey;
+    if (key.length !== 32) {
+      throw new Error('claimKey must be exactly 32 bytes');
+    }
+
     const state = await this.readLedger(contractAddress);
-    if (state == null) return null;
-    if (!state.provenThreshold.member(key)) return null;
-    return state.provenThreshold.lookup(key);
+    if (state == null || !state.provenClaims.member(key)) return null;
+    return state.provenClaims.lookup(key);
   }
 }

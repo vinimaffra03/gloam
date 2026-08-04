@@ -3,6 +3,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { midnightWalletInvocation } from './midnight-wallet-cli.mjs';
+import { minimalChildEnv } from './process-env.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const contractDir = join(root, 'packages', 'contract');
@@ -59,7 +61,7 @@ function parseLastJson(output) {
 function run(commandName, args, options = {}) {
   const cp = spawnSync(commandName, args, {
     cwd: options.cwd ?? root,
-    env: { ...process.env, ...options.env },
+    env: minimalChildEnv(options.env),
     encoding: 'utf8',
     timeout: options.timeoutMs ?? timeoutMs,
     killSignal: 'SIGKILL',
@@ -77,15 +79,9 @@ function run(commandName, args, options = {}) {
   return { stdout: cp.stdout ?? '', stderr: cp.stderr ?? '', status: cp.status ?? 0 };
 }
 
-function npxInvocation() {
-  const npxCli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npx-cli.js');
-  if (existsSync(npxCli)) return { commandName: process.execPath, prefix: [npxCli] };
-  return { commandName: 'npx', prefix: [] };
-}
-
 function runMidnight(args, options = {}) {
-  const { commandName, prefix } = npxInvocation();
-  return run(commandName, [...prefix, '-y', 'midnight-wallet-cli@latest', ...args], {
+  const invocation = midnightWalletInvocation(args);
+  return run(invocation.command, invocation.args, {
     cwd: contractDir,
     timeoutMs: options.timeoutMs ?? timeoutMs,
     allowFailure: options.allowFailure,

@@ -1,74 +1,88 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { BelowThresholdError, InvalidThresholdError, NoAttestationError, ProofReplayError } from '@gloam/domain';
 import { MockCredentialBackend } from './mockBackend';
-import { BelowThresholdError, NoAttestationError, ProofReplayError, InvalidThresholdError } from '@gloam/domain';
 
-const PIN = 4321;
-
-async function seeded(value = 8500n): Promise<MockCredentialBackend> {
-  const b = new MockCredentialBackend();
-  b.setLatency(0);
-  await b.attest('Ana', PIN, value);
-  return b;
+async function seeded(incomeMajor = 8500n): Promise<MockCredentialBackend> {
+  const backend = new MockCredentialBackend();
+  backend.setLatency(0);
+  await backend.attest('Ana', incomeMajor);
+  return backend;
 }
 
-describe('MockCredentialBackend (mirrors the contract semantics)', () => {
-  it('proves value >= threshold and records only the threshold', async () => {
-    const b = await seeded();
-    await b.proveAtLeast('Ana', PIN, 5000n);
-    expect(await b.getProvenThreshold('Ana')).toBe(5000n);
+describe('MockCredentialBackend Contract V1.1 semantics', () => {
+  it('returns the request claim key and reads that exact structured claim', async () => {
+    const backend = await seeded();
+
+    const result = await backend.proveAtLeast('Ana', 5000n);
+
+    expect(result.claimKey).toMatch(/^[0-9a-f]{64}$/);
+    expect(await backend.getProvenClaim(result.claimKey)).toEqual({
+      claimKey: result.claimKey,
+      thresholdMajor: 5000n,
+      credentialType: 'MONTHLY_INCOME_BRL',
+      validUntil: expect.any(BigInt),
+      providerId: 1,
+    });
+    expect(await backend.getProvenClaim('ff'.repeat(32))).toBeNull();
   });
 
-  it('never exposes the attested value through any getter', async () => {
-    const b = await seeded(8500n);
-    await b.proveAtLeast('Ana', PIN, 5000n);
-    // getProvenThreshold returns the bound, not the value.
-    expect(await b.getProvenThreshold('Ana')).not.toBe(8500n);
+  it('never exposes the attested income through the verifier claim', async () => {
+    const backend = await seeded(8500n);
+    const { claimKey } = await backend.proveAtLeast('Ana', 5000n);
+    const claim = await backend.getProvenClaim(claimKey);
+
+    expect(claim).not.toHaveProperty('incomeMajor');
+    expect(claim).not.toHaveProperty('incomeMinor');
+    expect(claim?.thresholdMajor).not.toBe(8500n);
   });
 
-  it('rejects when the threshold exceeds the attested value', async () => {
-    const b = await seeded(5000n);
-    await expect(b.proveAtLeast('Ana', PIN, 6000n)).rejects.toBeInstanceOf(BelowThresholdError);
+  it('rejects when the threshold exceeds the attested income', async () => {
+    const backend = await seeded(5000n);
+    await expect(backend.proveAtLeast('Ana', 6000n)).rejects.toBeInstanceOf(BelowThresholdError);
   });
 
-  it('rejects a non-positive threshold', async () => {
-    const b = await seeded();
-    await expect(b.proveAtLeast('Ana', PIN, 0n)).rejects.toBeInstanceOf(InvalidThresholdError);
+  it('rejects a non-positive threshold and a holder without an attestation', async () => {
+    const backend = await seeded();
+    await expect(backend.proveAtLeast('Ana', 0n)).rejects.toBeInstanceOf(InvalidThresholdError);
+    await expect(backend.proveAtLeast('Bia', 1000n)).rejects.toBeInstanceOf(NoAttestationError);
   });
 
-  it('rejects when there is no attestation (or wrong PIN)', async () => {
-    const b = await seeded();
-    await expect(b.proveAtLeast('Ana', 9999, 1000n)).rejects.toBeInstanceOf(NoAttestationError);
+  it('blocks every second proof for the same request claim, even at another threshold', async () => {
+    const backend = await seeded();
+    await backend.proveAtLeast('Ana', 3000n);
+
+    await expect(backend.proveAtLeast('Ana', 4000n)).rejects.toBeInstanceOf(ProofReplayError);
   });
 
-  it('blocks replay of the same (holder, threshold)', async () => {
-    const b = await seeded();
-    await b.proveAtLeast('Ana', PIN, 3000n);
-    await expect(b.proveAtLeast('Ana', PIN, 3000n)).rejects.toBeInstanceOf(ProofReplayError);
+  it('allows the same holder and threshold after a fresh attestation', async () => {
+    const backend = await seeded();
+    const first = await backend.proveAtLeast('Ana', 6000n);
+
+    const attestation = await backend.attest('Ana', 8500n);
+    const second = await backend.proveAtLeast('Ana', 6000n);
+
+    expect(attestation.claimKey).toBe(second.claimKey);
+    expect(second.claimKey).not.toBe(first.claimKey);
+    expect((await backend.getProvenClaim(first.claimKey))?.thresholdMajor).toBe(6000n);
+    expect((await backend.getProvenClaim(second.claimKey))?.thresholdMajor).toBe(6000n);
   });
 
-  it('models the rental screening case: Ana can prove income >= R$6,000 without exposing R$8,500', async () => {
-    const b = await seeded(8500n);
-    await b.proveAtLeast('Ana', PIN, 6000n);
-    expect(await b.getProvenThreshold('Ana')).toBe(6000n);
-    expect(await b.getProvenThreshold('Ana')).not.toBe(8500n);
+  it('stores each request claim independently instead of keeping a global highest threshold', async () => {
+    const backend = await seeded();
+    const higher = await backend.proveAtLeast('Ana', 7000n);
+
+    await backend.attest('Ana', 8500n);
+    const lower = await backend.proveAtLeast('Ana', 3000n);
+
+    expect((await backend.getProvenClaim(higher.claimKey))?.thresholdMajor).toBe(7000n);
+    expect((await backend.getProvenClaim(lower.claimKey))?.thresholdMajor).toBe(3000n);
   });
 
-  it('rejects the rental screening case when Ana is below the R$6,000 threshold', async () => {
-    const b = await seeded(5500n);
-    await expect(b.proveAtLeast('Ana', PIN, 6000n)).rejects.toBeInstanceOf(BelowThresholdError);
-  });
+  it('lists holder labels and request claim keys only', async () => {
+    const backend = await seeded();
+    expect(backend.listAttestedHolders()).toContain('Ana');
 
-  it('keeps the HIGHEST proven threshold regardless of order', async () => {
-    const b = await seeded();
-    await b.proveAtLeast('Ana', PIN, 4000n);
-    await b.proveAtLeast('Ana', PIN, 3000n);
-    expect(await b.getProvenThreshold('Ana')).toBe(4000n);
-  });
-
-  it('lists attested holders and provers by identity only', async () => {
-    const b = await seeded();
-    expect(b.listAttestedHolders()).toContain('Ana');
-    await b.proveAtLeast('Ana', PIN, 2000n);
-    expect(b.listHoldersWithProofs()).toContain('Ana');
+    const { claimKey } = await backend.proveAtLeast('Ana', 2000n);
+    expect(backend.listProvenClaimKeys()).toContain(claimKey);
   });
 });

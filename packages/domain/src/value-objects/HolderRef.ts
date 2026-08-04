@@ -1,10 +1,6 @@
 import { InvalidHolderRefError } from '../errors/index.js';
 
-/**
- * A stable, verifier-facing reference to a holder. In the mock backend this is a
- * human id; on-chain the real key is `deriveUserPublicKey(secret, pin)` (the
- * holder proves knowledge of the secret — the ref never carries it).
- */
+/** Human-readable demo label. It is never an on-chain identity or product key. */
 export class HolderRef {
   private constructor(readonly value: string) {}
 
