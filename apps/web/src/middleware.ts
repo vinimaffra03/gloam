@@ -1,6 +1,7 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 import { getPublicSupabaseConfig } from '@/lib/supabase/config';
+import { supabaseCookieOptions } from '@/lib/supabase/cookieOptions';
 
 interface PendingCookie {
   name: string;
@@ -36,6 +37,9 @@ function applyBrowserSecurityHeaders(response: NextResponse, csp: string): NextR
   response.headers.set('Content-Security-Policy', csp);
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
     response.headers.set(name, value);
+  }
+  if (process.env.NODE_ENV === 'production') {
+    response.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
   return response;
 }
@@ -75,7 +79,7 @@ export async function middleware(request: NextRequest) {
   };
 
   const supabase = createServerClient(config.url, config.publishableKey, {
-    cookieOptions: { sameSite: 'lax' },
+    cookieOptions: supabaseCookieOptions(),
     cookies: {
       getAll() {
         return request.cookies.getAll();

@@ -11,6 +11,7 @@ import {
 } from '@gloam/domain';
 import type { ZodType } from 'zod';
 import { requireVerifierSession } from './auth';
+import { assertPublicServiceUrl } from './runtimeUrl';
 
 export class VerificationApiError extends Error {
   constructor(
@@ -28,7 +29,7 @@ function apiBaseUrl(): string {
   if (!value) {
     throw new VerificationApiError('The verifier API is not configured.', 503, 'API_NOT_CONFIGURED');
   }
-  return value.replace(/\/$/, '');
+  return assertPublicServiceUrl('GLOAM_API_URL', value);
 }
 
 export class VerificationApiClient {

@@ -38,6 +38,7 @@ export async function createRequestAction(
       message: 'Request created. Copy the holder link before leaving this page.',
       requestId: response.request.id,
       holderUrl: response.holderUrl,
+      validUntil: response.request.validUntil,
     };
   } catch (error) {
     return actionError(error);

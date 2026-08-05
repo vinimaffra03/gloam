@@ -25,7 +25,10 @@ import { preflightLocalnetHolder } from '@/lib/holder/holderPreflight';
 import {
   clearHolderSessionReferences,
   prepareHolderProofSession,
+  shouldRetainPreparedProofSession,
+  type PreparedHolderProofSession,
 } from '@/lib/holder/proofSession';
+import { resolveProductProofMode } from '@/lib/holder/proofMode';
 import type {
   HolderProofClient,
   HolderProofMode,
@@ -48,10 +51,10 @@ type Phase =
 const COMPLETE_TIMEOUT_MS = 90_000;
 
 function proofMode(): HolderProofMode {
-  return process.env.NODE_ENV === 'development'
-    && process.env.NEXT_PUBLIC_GLOAM_PRODUCT_PROOF_MODE === 'localnet'
-    ? 'localnet'
-    : 'wallet';
+  return resolveProductProofMode(
+    process.env.NEXT_PUBLIC_GLOAM_PRODUCT_PROOF_MODE,
+    process.env.NODE_ENV,
+  );
 }
 
 function secureHolderSecret(): Uint8Array {
@@ -90,6 +93,12 @@ function canRetryCompletion(error: unknown): boolean {
     || error.code === 'API_UNAVAILABLE';
 }
 
+function canRetryProof(error: unknown): boolean {
+  if (error instanceof DOMException && error.name === 'AbortError') return false;
+  const message = error instanceof Error ? error.message : String(error);
+  return !/(below.*threshold|did not satisfy|does not match|invalid result|already (?:been )?(?:proven|cleared)|attestation.*mismatch|claim.*not accepted)/i.test(message);
+}
+
 interface ProductHolderFlowProps {
   requestId: string;
 }
@@ -101,20 +110,30 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
   const [wallets, setWallets] = useState<WalletDescriptor[]>([]);
   const [verifiedAt, setVerifiedAt] = useState<string | null>(null);
   const [completionRetryAvailable, setCompletionRetryAvailable] = useState(false);
+  const [proofRetryAvailable, setProofRetryAvailable] = useState(false);
   const [tokenReady, setTokenReady] = useState(false);
   const tokenRef = useRef<string | null | undefined>(undefined);
   const tokenRequestIdRef = useRef(requestId);
   const apiRef = useRef<HolderRequestApiClient | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const proofClientRef = useRef<HolderProofClient | null>(null);
+  const preparedProofRef = useRef<PreparedHolderProofSession | null>(null);
   const walletConnectorRef = useRef<InjectedMidnightWalletConnector | null>(null);
-  const clearSession = useCallback(() => clearHolderSessionReferences({
-    token: tokenRef,
-    api: apiRef,
-    wallet: walletConnectorRef,
-    proof: proofClientRef,
-    abort: abortRef,
-  }), []);
+  const clearSession = useCallback(async () => {
+    const prepared = preparedProofRef.current;
+    preparedProofRef.current = null;
+    try {
+      await clearHolderSessionReferences({
+        token: tokenRef,
+        api: apiRef,
+        wallet: walletConnectorRef,
+        proof: proofClientRef,
+        abort: abortRef,
+      });
+    } finally {
+      prepared?.userSecret.fill(0);
+    }
+  }, []);
 
   useLayoutEffect(() => {
     if (tokenRequestIdRef.current !== requestId) {
@@ -177,9 +196,10 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
               setMessage('Proof verified. The verifier can now see the eligibility result.');
               await clearSession();
             } else {
-              setCompletionRetryAvailable(true);
-              setPhase('completion-pending');
-              setMessage('An earlier proof is still waiting for the Midnight indexer. Check again shortly.');
+              setCompletionRetryAvailable(false);
+              setPhase('error');
+              setMessage('This link was reopened and its private proof state is no longer available. Ask the verifier for a new request.');
+              await clearSession();
             }
           } catch (error) {
             if (!active || controller.signal.aborted) return;
@@ -188,8 +208,13 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
             setMessage(friendlyHolderError(error));
           }
         } else {
-          setPhase('ready');
-          setMessage('The request is ready. Your private credential stays in this proof session.');
+          if (proofMode() === 'disabled') {
+            setPhase('error');
+            setMessage('Private proofs are not enabled in this deployment.');
+          } else {
+            setPhase('ready');
+            setMessage('The request is ready. Your private credential stays in this proof session.');
+          }
         }
       } catch (error) {
         if (!active || controller.signal.aborted) return;
@@ -208,7 +233,13 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
   }, [clearSession, requestId, tokenReady]);
 
   async function startProof(): Promise<void> {
-    if (proofMode() === 'wallet') {
+    const mode = proofMode();
+    if (mode === 'disabled') {
+      setPhase('error');
+      setMessage('Private proofs are not enabled in this deployment.');
+      return;
+    }
+    if (mode === 'wallet') {
       const controller = abortRef.current;
       if (!controller || controller.signal.aborted) return;
       try {
@@ -239,19 +270,20 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
     const controller = abortRef.current;
     if (!metadata || !api || !controller || controller.signal.aborted) return;
 
-    let userSecret: Uint8Array | null = null;
-    let proofClient: HolderProofClient | null = null;
     let proofSubmitted = false;
-    let claimBound = false;
+    let claimBound = preparedProofRef.current !== null;
     try {
       setPhase('proving');
       const mode = proofMode();
-      if (mode === 'wallet' && !walletId) throw new Error('Choose a wallet to continue.');
+      if (mode === 'disabled') throw new Error('Private proofs are not enabled in this deployment.');
+      if (mode === 'wallet' && !walletId && !preparedProofRef.current) {
+        throw new Error('Choose a wallet to continue.');
+      }
       setMessage(mode === 'wallet'
         ? 'Checking the selected wallet and Midnight services...'
         : 'Checking the Midnight local proof service...');
 
-      const prepared = mode === 'localnet'
+      const prepared = preparedProofRef.current ?? (mode === 'localnet'
         ? await prepareHolderProofSession({
             request: metadata,
             preflight: () => preflightLocalnetHolder(fetch.bind(globalThis), controller.signal),
@@ -295,11 +327,10 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
               claimBound = true;
               return attestation;
             },
-          });
-      userSecret = prepared.userSecret;
-      proofClient = prepared.proofClient;
-      proofClientRef.current = proofClient;
-      const proof = await proofClient.prove(metadata, prepared.attestation, {
+          }));
+      preparedProofRef.current = prepared;
+      proofClientRef.current = prepared.proofClient;
+      const proof = await prepared.proofClient.prove(metadata, prepared.attestation, {
         signal: controller.signal,
         onProgress: (progress) => {
           setPhase('proving');
@@ -308,27 +339,49 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
       });
       if (proof.claimKey !== prepared.claimKey) throw new Error('The generated proof does not match this request.');
       proofSubmitted = true;
+      setProofRetryAvailable(false);
       setCompletionRetryAvailable(true);
+      await releasePreparedProofSession(prepared);
       await waitForCompletion(api, controller);
     } catch (error) {
       if (!controller.signal.aborted) {
+        const retainPrepared = shouldRetainPreparedProofSession({
+          claimBound,
+          proofSubmitted,
+          aborted: controller.signal.aborted,
+          retryable: canRetryProof(error),
+        }) && preparedProofRef.current !== null;
+        setProofRetryAvailable(retainPrepared);
         setCompletionRetryAvailable(proofSubmitted && canRetryCompletion(error));
         setPhase('error');
         setMessage(
           proofSubmitted
             ? friendlyHolderError(error)
-            : claimBound
-              ? `${friendlyHolderError(error)} Ask the verifier for a new private link before trying another proof.`
+            : retainPrepared
+              ? `${friendlyHolderError(error)} Your private session is still open; retry with the same request claim.`
+              : claimBound
+                ? `${friendlyHolderError(error)} Ask the verifier for a new private link before trying another proof.`
               : friendlyHolderError(error),
         );
+        if (!retainPrepared) await releasePreparedProofSession(preparedProofRef.current);
       }
-    } finally {
-      if (proofClientRef.current === proofClient) {
-        proofClientRef.current = null;
-        await proofClient?.dispose();
-      }
-      userSecret?.fill(0);
     }
+  }
+
+  async function releasePreparedProofSession(
+    prepared: PreparedHolderProofSession | null,
+  ): Promise<void> {
+    if (!prepared) return;
+    if (preparedProofRef.current === prepared) preparedProofRef.current = null;
+    if (proofClientRef.current === prepared.proofClient) proofClientRef.current = null;
+    await prepared.proofClient.dispose();
+    prepared.userSecret.fill(0);
+  }
+
+  async function retryProof(): Promise<void> {
+    if (!preparedProofRef.current) return;
+    setProofRetryAvailable(false);
+    await runProof();
   }
 
   async function waitForCompletion(
@@ -422,6 +475,12 @@ export function ProductHolderFlow({ requestId }: ProductHolderFlowProps) {
         {(phase === 'error' || phase === 'completion-pending') && completionRetryAvailable && (
           <button className="portal-button portal-button-primary product-holder-primary" type="button" onClick={() => void retryCompletion()}>
             <RefreshCw size={18} aria-hidden="true" /> Check verification again
+          </button>
+        )}
+
+        {phase === 'error' && proofRetryAvailable && (
+          <button className="portal-button portal-button-primary product-holder-primary" type="button" onClick={() => void retryProof()}>
+            <RefreshCw size={18} aria-hidden="true" /> Retry proof
           </button>
         )}
 

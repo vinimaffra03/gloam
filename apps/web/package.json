@@ -8,6 +8,7 @@
     "dev": "next dev",
     "prebuild": "node ../../scripts/sync-zk-assets.mjs",
     "build": "next build",
+    "build:wallet": "node ../../scripts/build-wallet.mjs",
     "start": "next start",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",

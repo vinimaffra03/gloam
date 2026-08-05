@@ -20,6 +20,11 @@ import {
 import type { AttestationResponse, PublicVerificationRequestDTO } from '@gloam/domain';
 import { assertAttestationMatches, createHolderPrivateState, deriveHolderClaimKey } from './claim';
 import type { HolderProofClient, WalletProofPreflight } from './contracts';
+import {
+  assertProofSessionActive,
+  requestBalancedTransaction,
+  submitWalletTransaction,
+} from './walletSession';
 
 type GloamContract = GloamCredential.Contract<GloamPrivateState>;
 type CircuitKey = 'proveIncomeAtLeast' | 'registerProvider' | 'removeProvider';
@@ -85,8 +90,8 @@ export class WalletHolderProofClient implements HolderProofClient {
     attestation: AttestationResponse,
     options: { onProgress(message: string): void; signal?: AbortSignal },
   ): Promise<{ claimKey: string; transactionId?: string }> {
-    if (this.disposed) throw new Error('The private proof session has already been cleared.');
-    options.signal?.throwIfAborted();
+    const assertActive = () => assertProofSessionActive(options.signal, this.disposed);
+    assertActive();
     const claimKey = deriveHolderClaimKey(this.userSecret, request.requestScope);
     assertAttestationMatches(request, attestation, claimKey);
 
@@ -100,7 +105,7 @@ export class WalletHolderProofClient implements HolderProofClient {
     if (!addresses.shieldedCoinPublicKey || !addresses.shieldedEncryptionPublicKey) {
       throw new Error('The wallet did not provide the required shielded public keys.');
     }
-    options.signal?.throwIfAborted();
+    assertActive();
 
     const zkBase = this.preflight.zkBase;
     const zkConfigProvider: ZKConfigProvider<CircuitKey> = new FetchZkConfigProvider<CircuitKey>(
@@ -117,19 +122,28 @@ export class WalletHolderProofClient implements HolderProofClient {
       getEncryptionPublicKey: () => addresses.shieldedEncryptionPublicKey as ledger.EncPublicKey,
       balanceTx: async (transaction) => {
         options.onProgress('Authorizing the transaction in the wallet...');
-        const result = await wallet.api.balanceUnsealedTransaction(bytesToHex(transaction.serialize()), {});
+        const balanced = await requestBalancedTransaction(
+          wallet.api,
+          bytesToHex(transaction.serialize()),
+          assertActive,
+        );
         return ledger.Transaction.deserialize(
           'signature',
           'proof',
           'binding',
-          hexToBytes(result.tx),
+          hexToBytes(balanced),
         ) as ledger.FinalizedTransaction;
       },
     };
     const midnightProvider: MidnightProvider = {
       submitTx: async (transaction) => {
+        assertActive();
         options.onProgress('Submitting the proof transaction...');
-        await wallet.api.submitTransaction(bytesToHex(transaction.serialize()));
+        await submitWalletTransaction(
+          wallet.api,
+          bytesToHex(transaction.serialize()),
+          assertActive,
+        );
         return transaction.identifiers()[0] as ledger.TransactionId;
       },
     };
@@ -155,8 +169,9 @@ export class WalletHolderProofClient implements HolderProofClient {
         privateStateId: PRIVATE_STATE_ID,
         initialPrivateState: privateState,
       });
+      assertActive();
       await privateStateProvider.set(PRIVATE_STATE_ID, privateState);
-      options.signal?.throwIfAborted();
+      assertActive();
       options.onProgress('Generating the zero-knowledge proof...');
       const finalized = await submitCallTx(providers, {
         compiledContract,
@@ -165,6 +180,7 @@ export class WalletHolderProofClient implements HolderProofClient {
         args: [hexToBytes(request.requestScope), BigInt(request.thresholdMinor)],
         privateStateId: PRIVATE_STATE_ID,
       });
+      assertActive();
       return { claimKey, transactionId: String(finalized.public.txId) };
     } finally {
       await privateStateProvider.clear();

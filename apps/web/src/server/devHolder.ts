@@ -27,6 +27,10 @@ import {
   DEMO_PROVIDER_ID,
   createDemoValidUntil,
 } from '@/lib/demoContract';
+import {
+  createDevHolderProcessEnv,
+  resolvePinnedMidnightWalletCli,
+} from './devHolderSecurity';
 
 interface ChainConfig {
   network: GloamNetwork;
@@ -54,7 +58,6 @@ export class DevHolderError extends Error {
   constructor(
     readonly code: string,
     message: string,
-    readonly details?: string,
   ) {
     super(message);
     this.name = 'DevHolderError';
@@ -100,7 +103,7 @@ function runMidnightCli(command: string, args: string[], env: Record<string, str
 
     const child = spawn(command, args, {
       cwd: contractDir(),
-      env: { ...process.env, ...env },
+      env: createDevHolderProcessEnv(env) as NodeJS.ProcessEnv,
       windowsHide: true,
     });
 
@@ -131,7 +134,6 @@ function runMidnightCli(command: string, args: string[], env: Record<string, str
         reject(new DevHolderError(
           'LOCALNET_PROOF_TIMEOUT',
           `Localnet proof generation timed out after ${Math.round(timeoutMs / 1000)}s. Check Docker localnet, indexer, proof server, and wallet CLI health before trying again.`,
-          output,
         ));
         return;
       }
@@ -177,7 +179,12 @@ export function chainConfig(): ChainConfig | null {
 
   const contractAddress = env.MIDNIGHT_CONTRACT_ADDRESS;
   const network = (env.MIDNIGHT_NETWORK ?? 'undeployed') as GloamNetwork;
-  if (!contractAddress || network !== 'undeployed') {
+  if (
+    process.env.NODE_ENV !== 'development'
+    || env.GLOAM_DEV_HOLDER_ENABLED !== 'true'
+    || !contractAddress
+    || network !== 'undeployed'
+  ) {
     cachedConfig = null;
     return cachedConfig;
   }
@@ -311,7 +318,6 @@ export async function devProve(holderRef: string, thresholdMinor: bigint): Promi
   }
 
   const args = [
-    '-y', 'midnight-wallet-cli@latest',
     'contract', 'call',
     '--managed', join('src', 'managed', 'credential'),
     '--wallet', config.wallet,
@@ -324,12 +330,8 @@ export async function devProve(holderRef: string, thresholdMinor: bigint): Promi
     }),
     '--json',
   ];
-  // Invoke npx-cli.js through the node binary directly (no shell): with
-  // shell:true on Windows, args are concatenated unescaped and the JSON breaks.
-  const npxCli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npx-cli.js');
-  const command = existsSync(npxCli) ? process.execPath : process.platform === 'win32' ? 'npx.cmd' : 'npx';
-  const prefix = existsSync(npxCli) ? [npxCli] : [];
-  const { output, status } = await runMidnightCli(command, [...prefix, ...args], {
+  const walletCli = resolvePinnedMidnightWalletCli();
+  const { output, status } = await runMidnightCli(process.execPath, [walletCli, ...args], {
     GLOAM_USER_SECRET_HEX: secretHex,
     GLOAM_ATTESTED_INCOME_MINOR: record.incomeMinor,
     GLOAM_ATTESTATION_CREDENTIAL_TYPE: DEMO_CREDENTIAL_TYPE_CODE.toString(),
@@ -341,22 +343,20 @@ export async function devProve(holderRef: string, thresholdMinor: bigint): Promi
   });
   if (status !== 0) {
     if (/Income below requested threshold|failed assert/i.test(output)) {
-      throw new DevHolderError('BELOW_THRESHOLD', 'BELOW_THRESHOLD', output);
+      throw new DevHolderError('BELOW_THRESHOLD', 'BELOW_THRESHOLD');
     }
     if (/already issued|already proven|already exists|Claim already/i.test(output)) {
-      throw new DevHolderError('PROOF_REPLAY', 'PROOF_REPLAY', output);
+      throw new DevHolderError('PROOF_REPLAY', 'PROOF_REPLAY');
     }
     if (/docker|dockerDesktopLinuxEngine|ECONNREFUSED|TLS|indexer|proof server|daemon|connect/i.test(output)) {
       throw new DevHolderError(
         'LOCALNET_PROOF_UNAVAILABLE',
         'Local Midnight services are not ready. Start Docker localnet, indexer, and proof server, then try again.',
-        output,
       );
     }
     throw new DevHolderError(
       'LOCALNET_PROOF_FAILED',
       'Localnet proof submission failed. Check localnet services and server logs.',
-      output,
     );
   }
   return { claimKey: identity.claimKeyHex };

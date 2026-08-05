@@ -24,3 +24,10 @@ export function assertCompactCompilerVersion(expected, versionOutput, compilerLa
     `Compact compiler version mismatch: managed metadata expected ${expected}, but ${compilerLabel} found ${reported}. Install Compact ${expected} or point COMPACT_BIN at that exact compiler.`,
   );
 }
+
+export function managedCompactArgs(version, compilerArgs) {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) {
+    throw new Error(`Cannot select invalid Compact compiler version: ${version}`);
+  }
+  return ['compile', `+${version}`, ...compilerArgs];
+}

@@ -54,4 +54,4 @@ export interface HolderProofClient {
   dispose(): Promise<void>;
 }
 
-export type HolderProofMode = 'localnet' | 'wallet';
+export type HolderProofMode = 'disabled' | 'localnet' | 'wallet';

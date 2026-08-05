@@ -5,6 +5,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { cleanSensitiveE2eArtifacts } from './e2e-artifacts.mjs';
 import { ensureCompactArtifacts, missingCompactArtifacts } from './compact-assets.mjs';
+import {
+  assertCompactArtifactManifest,
+  createCompactArtifactManifest,
+} from './compact-artifact-manifest.mjs';
 import { midnightWalletInvocation } from './midnight-wallet-cli.mjs';
 import { assertNetworkDeployAllowed } from './network-deploy-guard.mjs';
 import {
@@ -147,6 +151,27 @@ test('detects missing circuit-specific keys and zkir and compiles them once', as
 
   assert.equal(compileCalls, 1);
   assert.deepEqual(missingCompactArtifacts(managedDir), []);
+});
+
+test('detects stale Compact sources, bindings, and proof artifacts through a tracked manifest', () => {
+  const root = temporaryRoot();
+  const contractDir = join(root, 'packages', 'contract');
+  const managedDir = join(contractDir, 'src', 'managed', 'credential');
+  mkdirSync(join(contractDir, 'src'), { recursive: true });
+  writeFileSync(join(contractDir, 'src', 'credential.compact'), 'compact source');
+  writeProofMetadata(managedDir);
+  writeProofArtifacts(managedDir);
+  mkdirSync(join(managedDir, 'contract'), { recursive: true });
+  writeFileSync(join(managedDir, 'contract', 'index.js'), 'generated binding');
+
+  const manifest = createCompactArtifactManifest(root);
+  assert.doesNotThrow(() => assertCompactArtifactManifest(root, manifest));
+
+  writeFileSync(join(contractDir, 'src', 'credential.compact'), 'changed compact source');
+  assert.throws(
+    () => assertCompactArtifactManifest(root, manifest),
+    /Compact artifact manifest is stale.*credential\.compact/is,
+  );
 });
 
 test('Supabase status has a 30 second timeout and diagnoses an unresponsive Docker daemon', () => {

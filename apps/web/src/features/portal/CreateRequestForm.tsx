@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useActionState, useState } from 'react';
 import { ArrowRight, Check, Copy, ExternalLink, Plus, TriangleAlert } from 'lucide-react';
 import { INITIAL_ACTION_STATE, type PortalActionState } from './actionState';
+import { formatProtocolDate } from './format';
 
 interface CreateRequestFormProps {
   action: (state: PortalActionState, formData: FormData) => Promise<PortalActionState>;
@@ -36,6 +37,7 @@ export function CreateRequestForm({ action }: CreateRequestFormProps) {
           <TriangleAlert size={16} aria-hidden="true" />
           This link cannot be recovered after you leave or reload this page.
         </p>
+        <p className="portal-field-help">Valid until {formatProtocolDate(state.validUntil)}.</p>
         <label className="portal-holder-link-label" htmlFor="holder-url">Holder link</label>
         <div className="portal-holder-link-control">
           <input id="holder-url" type="text" value={state.holderUrl} readOnly />
@@ -97,7 +99,7 @@ export function CreateRequestForm({ action }: CreateRequestFormProps) {
       <div className="portal-fixed-setting" id="validity-help">
         <div>
           <span className="portal-fixed-label">Request validity</span>
-          <strong>Valid for 7 days</strong>
+          <strong>Set by the verifier service</strong>
         </div>
         <span className="portal-fixed-value">Fixed</span>
       </div>

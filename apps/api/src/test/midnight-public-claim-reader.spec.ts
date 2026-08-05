@@ -126,13 +126,14 @@ describe('MidnightPublicClaimReaderAdapter', () => {
     expect(onConfig).toHaveBeenCalledOnce();
   });
 
-  it('keeps timed-out work deduplicated until the underlying read settles', async () => {
+  it('expires hung work and does not let a late generation poison newer retries', async () => {
     vi.useFakeTimers();
     const availableLedger = {
       providers: { member: () => true },
       provenClaims: { member: () => false, lookup: vi.fn() },
     };
     let resolveFirstRead: ((value: typeof availableLedger) => void) | undefined;
+    let resolveSecondRead: ((value: typeof availableLedger) => void) | undefined;
     const readLedger = vi
       .fn()
       .mockImplementationOnce(
@@ -141,7 +142,12 @@ describe('MidnightPublicClaimReaderAdapter', () => {
             resolveFirstRead = resolve;
           }),
       )
-      .mockResolvedValue(availableLedger);
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecondRead = resolve;
+          }),
+      );
     const reader = new TestReader(env(), {
       readLedger: readLedger as never,
     });
@@ -161,10 +167,16 @@ describe('MidnightPublicClaimReaderAdapter', () => {
     await retryRejection;
     expect(readLedger).toHaveBeenCalledOnce();
 
-    resolveFirstRead?.(availableLedger);
-    await vi.runAllTimersAsync();
-    await reader.readClaim(CLAIM_KEY, 1);
+    const replacement = reader.readClaim(CLAIM_KEY, 1);
     expect(readLedger).toHaveBeenCalledTimes(2);
+
+    resolveFirstRead?.(availableLedger);
+    await Promise.resolve();
+    const deduplicatedWithReplacement = reader.readClaim(CLAIM_KEY, 1);
+    expect(readLedger).toHaveBeenCalledTimes(2);
+
+    resolveSecondRead?.(availableLedger);
+    await expect(Promise.all([replacement, deduplicatedWithReplacement])).resolves.toHaveLength(2);
   });
 
   it('fails on missing contract state or server-side configuration', async () => {

@@ -3,6 +3,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { chainConfig, devProve, DevHolderError } from '@/server/devHolder';
+import { assertDevHolderRequestAllowed } from '@/server/devHolderSecurity';
 
 export const runtime = 'nodejs';
 // Proof generation can take tens of seconds.
@@ -14,8 +15,11 @@ const schema = z.object({
 });
 
 export async function POST(req: Request): Promise<NextResponse> {
-  if (!chainConfig()) {
-    return NextResponse.json({ error: 'dev-holder mode disabled (no localnet config)' }, { status: 403 });
+  const config = chainConfig();
+  try {
+    assertDevHolderRequestAllowed(req, process.env, config?.network);
+  } catch {
+    return NextResponse.json({ error: 'dev-holder mode disabled' }, { status: 403 });
   }
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
@@ -27,9 +31,6 @@ export async function POST(req: Request): Promise<NextResponse> {
   } catch (err) {
     const message = err instanceof Error ? err.message : 'prove failed';
     const code = err instanceof DevHolderError ? err.code : null;
-    if (err instanceof DevHolderError && err.details) {
-      console.error(`[dev-holder/prove] ${err.code}: ${err.details.slice(-1200)}`);
-    }
     const status = code === 'LOCALNET_PROOF_TIMEOUT'
       ? 504
       : code === 'LOCALNET_PROOF_UNAVAILABLE'

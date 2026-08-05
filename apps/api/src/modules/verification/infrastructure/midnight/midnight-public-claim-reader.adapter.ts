@@ -20,10 +20,17 @@ interface ConfiguredReadClient {
   readonly timeoutMs: number;
 }
 
+interface InFlightRead {
+  readonly promise: Promise<PublicClaimReadResult>;
+  readonly expiresAt: number;
+  readonly generation: number;
+}
+
 @Injectable()
 export class MidnightPublicClaimReaderAdapter implements PublicClaimReader {
   private configured: ConfiguredReadClient | undefined;
-  private readonly inFlightReads = new Map<string, Promise<PublicClaimReadResult>>();
+  private readonly inFlightReads = new Map<string, InFlightRead>();
+  private nextReadGeneration = 0;
 
   async readClaim(claimKey: Uint8Array, providerId: number): Promise<PublicClaimReadResult> {
     if (claimKey.length !== 32) throw new Error('claimKey must be exactly 32 bytes.');
@@ -34,16 +41,20 @@ export class MidnightPublicClaimReaderAdapter implements PublicClaimReader {
     const configured = this.configuredClient();
     const readKey = `${Buffer.from(claimKey).toString('hex')}:${providerId}`;
     let read = this.inFlightReads.get(readKey);
-    if (!read) {
-      const createdRead = this.readObservedState(claimKey, providerId, configured);
+    if (!read || this.nowMilliseconds() >= read.expiresAt) {
+      const createdRead: InFlightRead = {
+        promise: this.readObservedState(claimKey, providerId, configured),
+        expiresAt: this.nowMilliseconds() + configured.timeoutMs * 2,
+        generation: ++this.nextReadGeneration,
+      };
       read = createdRead;
       this.inFlightReads.set(readKey, createdRead);
-      void createdRead.then(
+      void createdRead.promise.then(
         () => this.deleteInFlightRead(readKey, createdRead),
         () => this.deleteInFlightRead(readKey, createdRead),
       );
     }
-    return this.withTimeout(read, configured.timeoutMs);
+    return this.withTimeout(read.promise, configured.timeoutMs);
   }
 
   protected getEnvironment(): NodeJS.ProcessEnv {
@@ -56,6 +67,10 @@ export class MidnightPublicClaimReaderAdapter implements PublicClaimReader {
 
   protected now(): Date {
     return new Date();
+  }
+
+  protected nowMilliseconds(): number {
+    return Date.now();
   }
 
   private async readObservedState(
@@ -158,8 +173,14 @@ export class MidnightPublicClaimReaderAdapter implements PublicClaimReader {
 
   private deleteInFlightRead(
     readKey: string,
-    completedRead: Promise<PublicClaimReadResult>,
+    completedRead: InFlightRead,
   ): void {
-    if (this.inFlightReads.get(readKey) === completedRead) this.inFlightReads.delete(readKey);
+    const current = this.inFlightReads.get(readKey);
+    if (
+      current?.generation === completedRead.generation
+      && current.promise === completedRead.promise
+    ) {
+      this.inFlightReads.delete(readKey);
+    }
   }
 }

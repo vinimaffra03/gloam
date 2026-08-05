@@ -8,6 +8,7 @@ import {
   type PublicVerificationRequestDTO,
 } from '@gloam/domain';
 import type { ZodType } from 'zod';
+import { assertPublicServiceUrl } from '../runtimeUrl';
 import type { CompleteVerificationResponse, HolderRequestApi } from './contracts';
 
 type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -28,7 +29,7 @@ function defaultBaseUrl(): string {
   if (!configured) {
     throw new HolderApiError('The verification service is not configured.', 503, 'API_NOT_CONFIGURED');
   }
-  return configured.replace(/\/$/, '');
+  return assertPublicServiceUrl('NEXT_PUBLIC_GLOAM_API_URL', configured);
 }
 
 export class HolderRequestApiClient implements HolderRequestApi {
@@ -40,7 +41,10 @@ export class HolderRequestApiClient implements HolderRequestApi {
     private readonly token: string,
     options: { baseUrl?: string; fetcher?: Fetcher } = {},
   ) {
-    this.baseUrl = (options.baseUrl ?? defaultBaseUrl()).replace(/\/$/, '');
+    this.baseUrl = assertPublicServiceUrl(
+      'NEXT_PUBLIC_GLOAM_API_URL',
+      options.baseUrl ?? defaultBaseUrl(),
+    );
     this.fetcher = options.fetcher ?? fetch.bind(globalThis);
   }
 

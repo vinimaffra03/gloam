@@ -50,10 +50,12 @@ describe('Sprint 3 product holder source boundaries', () => {
   it('guards the distinct localnet route by explicit enablement and undeployed network', () => {
     const route = source('app/api/product-holder/prove/route.ts');
     const flow = source('features/product-holder/ProductHolderFlow.tsx');
+    const proofMode = source('lib/holder/proofMode.ts');
     expect(route).toContain("GLOAM_LOCALNET_HOLDER_ENABLED !== 'true'");
     expect(route).toContain("network !== 'undeployed'");
     expect(route).toContain("process.env.NODE_ENV !== 'development'");
-    expect(flow).toContain("process.env.NODE_ENV === 'development'");
+    expect(flow).toContain('resolveProductProofMode');
+    expect(proofMode).toContain("nodeEnvironment === 'development'");
     expect(route).not.toContain('known.details');
     expect(route).not.toContain('console.error');
   });
@@ -66,19 +68,27 @@ describe('Sprint 3 product holder source boundaries', () => {
     expect(flow).toContain('clearHolderSessionReferences');
     expect(flow.match(/await clearSession\(\)/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
     expect(flow).toContain('if (abortRef.current === controller) void clearSession()');
-    expect(flow).toContain('userSecret?.fill(0)');
+    expect(flow).toContain('prepared.userSecret.fill(0)');
     expect(flow).toContain('Check verification again');
     expect(flow).toMatch(/Verified|expired|revoked/);
     expect(flow).not.toMatch(/income.*input|name="income"/i);
   });
 
-  it('resumes API-owned completion when a reopened request already has a claim key', () => {
+  it('checks a reopened bound request without claiming that a proof was submitted', () => {
     const flow = source('features/product-holder/ProductHolderFlow.tsx');
     expect(flow).toContain('metadata.claimKey !== null');
     expect(flow.indexOf('metadata.claimKey !== null')).toBeLessThan(
       flow.indexOf("setPhase('ready')"),
     );
-    expect(flow).toContain('An earlier proof is still waiting for the Midnight indexer');
+    expect(flow).toContain('private proof state is no longer available');
+    expect(flow).not.toContain('An earlier proof is still waiting for the Midnight indexer');
+  });
+
+  it('keeps a bound private session in memory for an explicit proof retry', () => {
+    const flow = source('features/product-holder/ProductHolderFlow.tsx');
+    expect(flow).toContain('preparedProofRef');
+    expect(flow).toContain('shouldRetainPreparedProofSession');
+    expect(flow).toContain('Retry proof');
   });
 
   it('preflights the wallet before creating private proof material and caps local CLI time', () => {
@@ -102,5 +112,6 @@ describe('Sprint 3 product holder source boundaries', () => {
     expect(wallet).not.toContain('process.env[name]');
     expect(wallet).not.toContain('Buffer.from');
     expect(wallet).toContain('hexToBytes(request.requestScope)');
+    expect(wallet).toContain('assertProofSessionActive');
   });
 });

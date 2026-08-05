@@ -47,6 +47,8 @@ describe('Sprint 2 verifier portal guardrails', () => {
     expect(middleware).toContain('X-Content-Type-Options');
     expect(middleware).toContain('Referrer-Policy');
     expect(middleware).toContain('x-nonce');
+    expect(middleware).toContain('Strict-Transport-Security');
+    expect(middleware).toContain("process.env.NODE_ENV === 'production'");
   });
 
   it('keeps the login response generic and prevents automatic signup', () => {
@@ -93,7 +95,8 @@ describe('Sprint 2 verifier portal guardrails', () => {
     const revokeForm = source('features/portal/RevokeRequestForm.tsx');
     expect(dashboard).toContain('Latest 50 requests');
     expect(dashboard).toContain('Status filters');
-    expect(createForm).toContain('Valid for 7 days');
+    expect(createForm).not.toContain('Valid for 7 days');
+    expect(createForm).toContain('validUntil');
     expect(create).not.toMatch(/applicant|renter income|holder income/i);
     expect(detail).toContain('REDACTED');
     expect(detail).toContain('NOT COLLECTED');

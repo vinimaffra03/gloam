@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   clearHolderSessionReferences,
   prepareHolderProofSession,
+  shouldRetainPreparedProofSession,
 } from './proofSession';
 
 describe('holder proof session orchestration', () => {
@@ -84,6 +85,35 @@ describe('holder proof session orchestration', () => {
     })).rejects.toThrow('Attestation unavailable');
 
     expect(Array.from(secret)).toEqual(new Array(32).fill(0));
+  });
+});
+
+describe('post-bind proof retry', () => {
+  it('retains private state only for a recoverable failure after claim binding and before submission', () => {
+    expect(shouldRetainPreparedProofSession({
+      claimBound: true,
+      proofSubmitted: false,
+      aborted: false,
+      retryable: true,
+    })).toBe(true);
+    expect(shouldRetainPreparedProofSession({
+      claimBound: true,
+      proofSubmitted: true,
+      aborted: false,
+      retryable: true,
+    })).toBe(false);
+    expect(shouldRetainPreparedProofSession({
+      claimBound: true,
+      proofSubmitted: false,
+      aborted: true,
+      retryable: true,
+    })).toBe(false);
+    expect(shouldRetainPreparedProofSession({
+      claimBound: true,
+      proofSubmitted: false,
+      aborted: false,
+      retryable: false,
+    })).toBe(false);
   });
 });
 

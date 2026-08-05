@@ -13,5 +13,5 @@ export async function bootstrapApi(environment: NodeJS.ProcessEnv = process.env)
   });
   const port = Number(environment.API_PORT ?? 3001);
   await app.listen(port);
-  console.log(`gloam issuer API listening on http://localhost:${port}`);
+  console.log(`gloam issuer API listening on port ${port}`);
 }

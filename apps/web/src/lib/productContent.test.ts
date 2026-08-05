@@ -105,7 +105,7 @@ describe('product docs guardrails', () => {
     expect(env).toContain('GLOAM_LOCALNET_AIRDROP_NIGHT=100000');
     expect(env).toContain('GLOAM_LOCALNET_MIN_DUST=10');
     expect(env).toContain('GLOAM_LACE_SMOKE_TIMEOUT_MS=60000');
-    expect(env).toContain('NEXT_PUBLIC_GLOAM_PRODUCT_PROOF_MODE=localnet');
+    expect(env).toContain('NEXT_PUBLIC_GLOAM_PRODUCT_PROOF_MODE=disabled');
     expect(env).toContain('GLOAM_LOCALNET_HOLDER_ENABLED=false');
     expect(env).toContain('NEXT_PUBLIC_GLOAM_API_URL=');
   });
@@ -168,13 +168,13 @@ describe('product docs guardrails', () => {
     expect(privacy).toContain('Lace live remain blocked/unverified');
   });
 
-  it('keeps dev-holder API route failures friendly and capped', () => {
+  it('keeps dev-holder API route failures friendly without raw error logging', () => {
     const attestRoute = readFileSync(join(root, 'apps', 'web', 'src', 'app', 'api', 'dev-holder', 'attest', 'route.ts'), 'utf8');
     const verifyRoute = readFileSync(join(root, 'apps', 'web', 'src', 'app', 'api', 'dev-holder', 'verify', 'route.ts'), 'utf8');
     expect(attestRoute).toContain('Localnet attestation failed.');
     expect(verifyRoute).toContain('Localnet verifier read failed.');
-    expect(attestRoute).toContain('slice(0, 1600)');
     expect(verifyRoute).toContain('slice(0, 1600)');
+    expect(attestRoute).not.toContain('console.error');
     expect(attestRoute).not.toContain("err instanceof Error ? err.message : 'attest failed'");
     expect(verifyRoute).not.toContain("err instanceof Error ? err.message : 'verify failed'");
   });

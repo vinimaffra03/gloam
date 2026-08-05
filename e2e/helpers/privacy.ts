@@ -13,6 +13,7 @@ const REDACTIONS: readonly [RegExp, string][] = [
   [/("(?:access_token|refresh_token|provider_token|token|token_hash)"\s*:\s*")[^"]*(")/gi, '$1[REDACTED]$2'],
   [/(\b(?:accessToken|refreshToken|tokenHash|holderToken|magicLink)\b\s*[:=]\s*)[^\s,;"'}]+/gi, '$1[REDACTED]'],
   [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[REDACTED_JWT]'],
+  [/\b[A-Za-z0-9_-]{43}\b/g, '[REDACTED_HOLDER_TOKEN]'],
   [/\b(?:0x)?[a-f0-9]{64,}\b/gi, '[REDACTED_HASH]'],
 ];
 

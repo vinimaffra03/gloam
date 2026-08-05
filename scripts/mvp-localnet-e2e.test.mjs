@@ -4,9 +4,9 @@ import test from 'node:test';
 import { findFreePort, parseDotEnvText, redactSecrets } from './mvp-localnet-e2e.mjs';
 
 test('redacts holder fragments and authorization headers from command output', () => {
-  const token = 'private-token_value.123';
+  const token = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcDE';
   const output = redactSecrets(
-    `holderUrl=http://127.0.0.1/prove/id#token=${token}\nAuthorization: Holder ${token}`,
+    `holderUrl=http://127.0.0.1/prove/id#token=${token}\nAuthorization: Holder ${token}\n${token}`,
   );
 
   assert.equal(output.includes(token), false);

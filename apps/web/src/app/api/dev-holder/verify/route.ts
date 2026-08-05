@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { ClaimKey, credentialTypeFromCode, publicIncomeClaimSchema } from '@gloam/domain';
 import { chainConfig, devVerify } from '@/server/devHolder';
+import { assertDevHolderRequestAllowed } from '@/server/devHolderSecurity';
 
 export const runtime = 'nodejs';
 
@@ -11,8 +12,11 @@ function logError(err: unknown): void {
 }
 
 export async function GET(req: Request): Promise<NextResponse> {
-  if (!chainConfig()) {
-    return NextResponse.json({ error: 'dev-holder mode disabled (no localnet config)' }, { status: 403 });
+  const config = chainConfig();
+  try {
+    assertDevHolderRequestAllowed(req, process.env, config?.network);
+  } catch {
+    return NextResponse.json({ error: 'dev-holder mode disabled' }, { status: 403 });
   }
 
   const rawClaimKey = new URL(req.url).searchParams.get('claimKey');
