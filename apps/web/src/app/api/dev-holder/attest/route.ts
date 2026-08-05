@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { chainConfig, devAttest } from '@/server/devHolder';
+import { assertDevHolderRequestAllowed } from '@/server/devHolderSecurity';
 
 export const runtime = 'nodejs';
 
@@ -10,14 +11,12 @@ const schema = z.object({
   incomeMinor: z.string().regex(/^[1-9]\d*$/),
 });
 
-function logError(err: unknown): void {
-  const detail = err instanceof Error ? err.message : String(err);
-  console.error('[dev-holder/attest]', detail.slice(0, 1600));
-}
-
 export async function POST(req: Request): Promise<NextResponse> {
-  if (!chainConfig()) {
-    return NextResponse.json({ error: 'dev-holder mode disabled (no localnet config)' }, { status: 403 });
+  const config = chainConfig();
+  try {
+    assertDevHolderRequestAllowed(req, process.env, config?.network);
+  } catch {
+    return NextResponse.json({ error: 'dev-holder mode disabled' }, { status: 403 });
   }
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
@@ -26,8 +25,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   try {
     const result = await devAttest(parsed.data.holderRef, BigInt(parsed.data.incomeMinor));
     return NextResponse.json({ ok: true, claimKey: result.claimKey });
-  } catch (err) {
-    logError(err);
+  } catch {
     return NextResponse.json(
       { error: 'Localnet attestation failed. Check issuer API and localnet configuration.' },
       { status: 500 },

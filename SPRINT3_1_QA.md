@@ -1,7 +1,8 @@
 # Sprint 3.1 QA: Security And Reproducibility
 
-Validated locally on 2026-07-19 with Node `22.23.1`, pnpm `9.12.3`, Docker
-Desktop, Supabase local, and a freshly reset Midnight `undeployed` network.
+Revalidated after the post-merge code review on 2026-08-04 with Node
+`22.23.1`, pnpm `9.12.3`, Docker Desktop, Supabase local, and a freshly reset
+Midnight `undeployed` network.
 
 ## Result
 
@@ -9,10 +10,10 @@ Desktop, Supabase local, and a freshly reset Midnight `undeployed` network.
   production web/API builds.
 - Domain: 22 tests passed.
 - Contract: 10 tests passed.
-- API: 55 unit tests passed in `pnpm verify`; `pnpm supabase:test` passed
-  66/66, including 11 real Postgres integration cases after migration reset.
-- Web: 115 tests passed.
-- Tooling: 24 tests passed.
+- API: 57 non-Postgres tests passed in `pnpm verify`; `pnpm supabase:test`
+  passed 68/68, including 11 real Postgres integration cases after reset.
+- Web: 128 tests passed.
+- Tooling: 27 tests passed.
 - `pnpm supabase:e2e`: 21/21 desktop/mobile auth, verifier, adverse-path,
   privacy, basic semantic, keyboard, and overflow cases passed with sanitized
   reporting. This is not a full WCAG or screen-reader audit.
@@ -24,13 +25,20 @@ Desktop, Supabase local, and a freshly reset Midnight `undeployed` network.
 - Compact artifact preflight: passed against managed compiler metadata `0.31.0`.
 
 The final localnet contract was
-`46b3dd50a9b2d1cbd0ce6f52f22ab24b66fc1084c567adc2a5f767a750870967`.
+`5a3fd7c549e862a78ed0122f2946c6a99d5d7d1ac4998be27d9bcaaab7d2ebdc`.
 This address is local evidence, not a public deployment.
 
 ## Hardening
 
 - Pinned `midnight-wallet-cli@0.4.1`; proof processes use an allowlisted
   environment and never execute `npx ...@latest`.
+- Restricted legacy dev-holder routes to explicit development, `undeployed`,
+  loopback, same-origin operation; private witness output is never reported.
+- Wallet proof sessions recheck cancellation around approval and immediately
+  before submission. Recoverable post-bind failures reuse the same in-memory
+  claim key; terminal failures, cancellation, and unmount zero private state.
+- Added production HTTPS validation, secure Supabase cookies, HSTS, expiring
+  chain-read generations, canonical bare-token redaction, and safe date bounds.
 - Added Compact compiler/version and ignored-artifact preflight.
 - Added bounded Supabase/Docker/Playwright commands and Windows-safe local ports
   `44321-44324`.
@@ -42,7 +50,7 @@ This address is local evidence, not a public deployment.
 - Added cancellable wallet preflight and active localnet service/contract checks
   before private material or attestation binding, strict configured-origin and
   single-flight local proof controls, pre-hydration fragment scrubbing, CSP
-  headers, and dynamic proof adapter loading. `/prove` First Load JS is 126 kB.
+  headers, and dynamic proof adapter loading. `/prove` First Load JS is 127 kB.
 - Disabled sensitive Playwright traces/videos/automatic screenshots and added
   redaction, teardown, invalid-token, terminal-state, wallet-missing, and
   indexer-retry coverage.
@@ -52,9 +60,9 @@ This address is local evidence, not a public deployment.
 
 ## Exact Gate Split
 
-- `pnpm verify`: 22 domain, 10 contract, 55 API unit, 115 web, API build, and
-  Next production build.
-- `pnpm supabase:test`: 66 API tests, including 11 Postgres integration cases.
+- `pnpm verify`: 22 domain, 10 contract, 57 API non-Postgres, 128 web, API
+  build, and Next production build.
+- `pnpm supabase:test`: 68 API tests, including 11 Postgres integration cases.
 - `pnpm supabase:e2e`: 21 browser cases on desktop/mobile, no real ZK proof.
 - `pnpm mvp:localnet:e2e`: one separate browser product journey with a real
   localnet proof.

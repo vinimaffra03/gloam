@@ -81,7 +81,9 @@ authenticated payroll/employer boundary.
 Accepted verification results store only public observation provenance:
 Midnight network, contract address, and application observation time. This is
 not a chain block timestamp or finality assertion. Chain reads are time-bounded;
-timeouts fail closed and never turn a request into `verified`.
+timeouts fail closed and never turn a request into `verified`. Hung reads are
+discardable after a bounded generation lifetime, so they cannot permanently
+poison retries in the API process.
 
 ## Trust And Limits
 
@@ -106,6 +108,23 @@ authentication, private request persistence, memory-only holder state, and
 API-owned chain confirmation are implemented and localnet-tested. The dev-only
 localnet prover refuses non-`undeployed` networks. Hosted Supabase, public
 preprod, and Lace live remain blocked/unverified.
+
+After a request claim is bound, a transient proof failure can be retried only
+while the same page remains open. Secret, attestation, and proof client stay in
+memory for that retry and are never persisted. Reloading or reopening the link
+loses that state and requires a new verification request when no public claim
+exists.
+
+The current private-schema RLS is a database privilege boundary for the API
+role, not tenant-context row isolation. Authenticated membership and repository
+queries own organization isolation for the single-organization pilot. Gloam
+must add tenant-context RLS before claiming multi-organization defense in
+depth.
+
+Current result provenance records an API observation, not finalized chain
+provenance. Public preprod verification remains blocked until the API validates
+the submitted transaction at its finalized block and stores the transaction
+and block identifiers.
 
 Playwright traces, videos, automatic failure screenshots, auth storage, private
 URLs, and raw authorization values are disabled, deleted, or sanitized by the

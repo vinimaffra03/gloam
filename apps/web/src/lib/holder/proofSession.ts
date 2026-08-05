@@ -15,14 +15,16 @@ interface PrepareHolderProofSessionOptions<TPreflight> {
   issueAttestation(claimKey: string): Promise<AttestationResponse>;
 }
 
-export async function prepareHolderProofSession<TPreflight>(
-  options: PrepareHolderProofSessionOptions<TPreflight>,
-): Promise<{
+export interface PreparedHolderProofSession {
   claimKey: string;
   attestation: AttestationResponse;
   proofClient: HolderProofClient;
   userSecret: Uint8Array;
-}> {
+}
+
+export async function prepareHolderProofSession<TPreflight>(
+  options: PrepareHolderProofSessionOptions<TPreflight>,
+): Promise<PreparedHolderProofSession> {
   const preflight = await options.preflight();
   const adapter = await options.loadAdapter();
   const userSecret = options.createSecret();
@@ -35,6 +37,15 @@ export async function prepareHolderProofSession<TPreflight>(
     userSecret.fill(0);
     throw error;
   }
+}
+
+export function shouldRetainPreparedProofSession(input: {
+  claimBound: boolean;
+  proofSubmitted: boolean;
+  aborted: boolean;
+  retryable: boolean;
+}): boolean {
+  return input.claimBound && !input.proofSubmitted && !input.aborted && input.retryable;
 }
 
 interface MutableReference<T> {

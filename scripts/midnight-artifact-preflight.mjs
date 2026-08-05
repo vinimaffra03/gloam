@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readExpectedCompilerVersion } from '../packages/contract/scripts/compact-preflight.mjs';
 import { missingCompactArtifacts } from './compact-assets.mjs';
+import { assertCompactArtifactManifest } from './compact-artifact-manifest.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const managedDir = join(root, 'packages', 'contract', 'src', 'managed', 'credential');
@@ -20,5 +21,6 @@ if (missing.length > 0) {
     `Midnight artifact preflight failed; missing ${missing.join(', ')}. Run \`pnpm contract:compile\` with Compact 0.31.0 on a Midnight-enabled runner.`,
   );
 }
+assertCompactArtifactManifest(root);
 
-console.log(`Midnight artifact preflight passed with Compact ${expectedVersion} metadata.`);
+console.log(`Midnight artifact preflight passed with Compact ${expectedVersion} and matching hashes.`);

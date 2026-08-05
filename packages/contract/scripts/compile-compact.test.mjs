@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   assertCompactCompilerVersion,
+  managedCompactArgs,
   readExpectedCompilerVersion,
 } from './compact-preflight.mjs';
 
@@ -31,4 +32,16 @@ test('accepts the exact compiler version despite surrounding CLI text', () => {
   assert.doesNotThrow(() =>
     assertCompactCompilerVersion('0.31.0', 'Compact compiler version 0.31.0\n', 'compact'),
   );
+});
+
+test('selects the managed Compact compiler version explicitly', () => {
+  assert.deepEqual(managedCompactArgs('0.31.0', ['--version']), [
+    'compile',
+    '+0.31.0',
+    '--version',
+  ]);
+});
+
+test('rejects an invalid managed Compact compiler version', () => {
+  assert.throws(() => managedCompactArgs('latest', ['--version']), /invalid Compact compiler/i);
 });

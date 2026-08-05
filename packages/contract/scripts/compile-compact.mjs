@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { minimalChildEnv } from '../../../scripts/process-env.mjs';
 import {
   assertCompactCompilerVersion,
+  managedCompactArgs,
   readExpectedCompilerVersion,
 } from './compact-preflight.mjs';
 
@@ -17,7 +18,7 @@ const metadataPath = join(
   'compiler',
   'contract-info.json',
 );
-const compilerArgs = ['compile', 'src/credential.compact', 'src/managed/credential'];
+const compilerArgs = ['src/credential.compact', 'src/managed/credential'];
 
 function invoke(command, args, options = {}) {
   const result = spawnSync(command, args, {
@@ -41,7 +42,7 @@ function invoke(command, args, options = {}) {
   return `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
 }
 
-function runCompiler(command, compileArgs, expectedVersion, label = command) {
+function runDirectCompiler(command, compileArgs, expectedVersion, label = command) {
   const versionOutput = invoke(command, ['--version'], {
     capture: true,
     expectedVersion,
@@ -51,16 +52,26 @@ function runCompiler(command, compileArgs, expectedVersion, label = command) {
   invoke(command, compileArgs, { expectedVersion, label });
 }
 
+function runManagedCompiler(command, compileArgs, expectedVersion, label = command) {
+  const versionOutput = invoke(command, managedCompactArgs(expectedVersion, ['--version']), {
+    capture: true,
+    expectedVersion,
+    label: `${label} compiler ${expectedVersion}`,
+  });
+  assertCompactCompilerVersion(expectedVersion, versionOutput, `${label} compiler`);
+  invoke(command, managedCompactArgs(expectedVersion, compileArgs), { expectedVersion, label });
+}
+
 export function main() {
   const expectedVersion = readExpectedCompilerVersion(metadataPath);
   const explicitCompiler = process.env.COMPACT_BIN?.trim();
   if (explicitCompiler) {
-    runCompiler(explicitCompiler, compilerArgs, expectedVersion, 'COMPACT_BIN');
+    runDirectCompiler(explicitCompiler, compilerArgs, expectedVersion, 'COMPACT_BIN');
     return;
   }
 
   if (process.platform !== 'win32') {
-    runCompiler('compact', compilerArgs, expectedVersion);
+    runManagedCompiler('compact', compilerArgs, expectedVersion);
     return;
   }
 
@@ -75,18 +86,22 @@ export function main() {
     "'",
     "'\\''",
   );
-  const versionOutput = invoke('wsl.exe', ['sh', '-lc', 'compact --version'], {
+  const versionOutput = invoke(
+    'wsl.exe',
+    ['sh', '-lc', `compact compile +${expectedVersion} --version`],
+    {
     capture: true,
     expectedVersion,
-    label: 'WSL compact --version',
-  });
-  assertCompactCompilerVersion(expectedVersion, versionOutput, 'WSL compact');
+      label: `WSL Compact compiler ${expectedVersion}`,
+    },
+  );
+  assertCompactCompilerVersion(expectedVersion, versionOutput, 'WSL Compact compiler');
   invoke(
     'wsl.exe',
     [
       'sh',
       '-lc',
-      `cd '${wslDirectory}' && compact compile src/credential.compact src/managed/credential`,
+      `cd '${wslDirectory}' && compact compile +${expectedVersion} src/credential.compact src/managed/credential`,
     ],
     { expectedVersion, label: 'WSL compact' },
   );

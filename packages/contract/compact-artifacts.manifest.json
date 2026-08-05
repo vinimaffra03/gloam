@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "compilerVersion": "0.31.0",
+  "sources": {
+    "packages/contract/src/credential.compact": "1a8d5d085d336eba7c4296122690e607b6bc38b3dc5f688e8615f4c252668c15"
+  },
+  "bindings": {
+    "packages/contract/src/managed/credential/compiler/contract-info.json": "bf98da8e3768cfd2277eb1966f8506e7e9608394e14146932f90a68ab45d9cb4",
+    "packages/contract/src/managed/credential/contract/index.d.ts": "6ab2f6b0d3fe10d9cdd393d1f03289f3760e125dc123845ce7b01f7e13c3cfe6",
+    "packages/contract/src/managed/credential/contract/index.js": "1a44dee799e878bad8b5295c73423aefe27c8890b2cd98aafb6d7929420a64bf",
+    "packages/contract/src/managed/credential/contract/index.js.map": "056c422fd35c78967f6a3d497ba2b21cbe25518f258c108db3ee287178be398a"
+  },
+  "artifacts": {
+    "packages/contract/src/managed/credential/keys/proveIncomeAtLeast.prover": "e4a6f90852631bf80982b3276a80f320e6e6c570786b275a641269eb1464e58c",
+    "packages/contract/src/managed/credential/keys/proveIncomeAtLeast.verifier": "532c74bb736815d5713e5b131010cd7aaa161549a2a3d76deee915b90e4a7e94",
+    "packages/contract/src/managed/credential/zkir/proveIncomeAtLeast.bzkir": "d7398980c4c653e873bfbd4e9f1db43cfb63d6a9b1f41a8fd0e5a89951b12c2a",
+    "packages/contract/src/managed/credential/zkir/proveIncomeAtLeast.zkir": "f9797255ce6a16bf76e791c71c68ba1d1e848d6fa5d7c5ce4cce4c7034f71bc9",
+    "packages/contract/src/managed/credential/keys/registerProvider.prover": "82712ca57ed01f955418265ce49819f0406d901ec513e190a3246e548591ce89",
+    "packages/contract/src/managed/credential/keys/registerProvider.verifier": "0d69e4753c86af415d24244bb20699446de3b06fbbdac7ba1398cfa5b4bf5fc0",
+    "packages/contract/src/managed/credential/zkir/registerProvider.bzkir": "4e5fbaa7b8337581430f6b92a99403cd2c0f54570e7cb5d026c0d573d2851639",
+    "packages/contract/src/managed/credential/zkir/registerProvider.zkir": "08768e2dcace8b558d90eaef02354da0e520be5c1b91a4785d0b72aede848664",
+    "packages/contract/src/managed/credential/keys/removeProvider.prover": "276b89cb1200a6d613566b34fd6afd43350840ed0b348101826eb7147b13d45e",
+    "packages/contract/src/managed/credential/keys/removeProvider.verifier": "f19e13b8f722b8ed4a93dfd1453a3bf75ca996cc04b84a1c788161ea1a811740",
+    "packages/contract/src/managed/credential/zkir/removeProvider.bzkir": "cc48b17881bc78e0a00b78a523076c199987eee7fea487880ff20d344afd586c",
+    "packages/contract/src/managed/credential/zkir/removeProvider.zkir": "35c1840ce5868e8e0536e3ac2918345046da88fecefb92b9c5c8e89962d5411d"
+  }
+}

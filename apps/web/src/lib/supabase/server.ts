@@ -3,6 +3,7 @@ import 'server-only';
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { getPublicSupabaseConfig } from './config';
+import { supabaseCookieOptions } from './cookieOptions';
 
 export async function createServerSupabaseClient() {
   const config = getPublicSupabaseConfig();
@@ -10,7 +11,7 @@ export async function createServerSupabaseClient() {
 
   const cookieStore = await cookies();
   return createServerClient(config.url, config.publishableKey, {
-    cookieOptions: { sameSite: 'lax' },
+    cookieOptions: supabaseCookieOptions(),
     cookies: {
       getAll() {
         return cookieStore.getAll();

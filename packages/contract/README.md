@@ -94,10 +94,12 @@ pnpm --filter @gloam/contract test:compile
 
 `scripts/compile-compact.mjs` is the supported wrapper:
 
-- If `COMPACT_BIN` is set, it executes that compiler path.
-- On non-Windows systems, it executes `compact` directly.
+- If `COMPACT_BIN` is set, it executes that exact compiler path.
+- Otherwise it selects the managed compiler recorded in generated metadata
+  with `compact compile +<version>`.
+- On non-Windows systems, it invokes the Compact toolchain manager directly.
 - On Windows without `COMPACT_BIN`, it maps the checkout to `/mnt/<drive>/...`
-  and invokes `compact` through `wsl.exe`.
+  and invokes the same managed compiler through `wsl.exe`.
 
 Example explicit compiler selection in PowerShell:
 

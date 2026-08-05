@@ -27,3 +27,12 @@ jobs:
 
       - name: Verify generated Midnight artifacts
         run: pnpm midnight:artifact-preflight
+
+      - name: Test the Compact contract
+        run: pnpm --filter @gloam/contract test
+
+      - name: Build the wallet product bundle
+        env:
+          NEXT_PUBLIC_MIDNIGHT_NETWORK: preprod
+          NEXT_PUBLIC_MIDNIGHT_CONTRACT_ADDRESS: ${{ vars.GLOAM_PREPROD_CONTRACT_ADDRESS }}
+        run: pnpm --filter @gloam/web build:wallet

@@ -58,10 +58,10 @@ Allowed claims:
   provider key.
 - Domain types enforce centavos, one credential type, 32-byte scopes/keys, and
   strict public/private DTO boundaries.
-- Contract V1.1 localnet is green on 2026-07-19. A clean reset/deploy registered
-  provider `1`, and `pnpm localnet:e2e` generated a real proof and matched the
+- Contract V1.1 localnet was revalidated on 2026-08-04. A clean reset/deploy
+  registered provider `1`, and `pnpm localnet:e2e` generated a real proof and matched the
   exact typed claim metadata on contract
-  `46b3dd50a9b2d1cbd0ce6f52f22ab24b66fc1084c567adc2a5f767a750870967`.
+  `5a3fd7c549e862a78ed0122f2946c6a99d5d7d1ac4998be27d9bcaaab7d2ebdc`.
 - Preprod and the Lace live path remain blocked/unverified. On 2026-07-19,
   `testnet:address` succeeded, while `testnet:balance` stopped cleanly at the
   1800 MB heap guard before wallet sync completed. No deploy was attempted.
@@ -69,22 +69,29 @@ Allowed claims:
   verifier portal at `/verifier`, request creation/list/detail/revocation, and
   holder-token-scoped sandbox issuance. Product browser and database gates run
   through `pnpm supabase:e2e` and `pnpm supabase:test`.
-- Sprint 3 is green in localnet on 2026-07-19. `pnpm mvp:localnet:e2e`
+- Sprint 3 was revalidated in localnet on 2026-08-04. `pnpm mvp:localnet:e2e`
   created three verifier requests, opened one one-time holder link anonymously,
   generated a real Contract V1.1 proof, and let the API independently read and
   atomically accept the exact claim on contract
-  `46b3dd50a9b2d1cbd0ce6f52f22ab24b66fc1084c567adc2a5f767a750870967`.
+  `5a3fd7c549e862a78ed0122f2946c6a99d5d7d1ac4998be27d9bcaaab7d2ebdc`.
 - Product `/prove`, memory-only holder state, one-time link handoff, API-owned
   completion, and the injected Midnight wallet adapter are implemented. Only
   the localnet adapter has passed the full product journey.
-- Sprint 3.1 gates are green locally: 22 domain, 10 contract, 55 API unit,
-  11 Postgres integration (66 through `supabase:test`), 115 web, 24 tooling,
+- Post-review gates are green locally on Node `22.23.1`: 22 domain, 10 contract,
+  57 API non-Postgres, 11 Postgres integration (68 through `supabase:test`),
+  128 web, 27 tooling,
   21 desktop/mobile browser cases, and one separate real-product localnet
-  journey. The `/prove` production First Load JS is 126 kB.
+  journey. The `/prove` production First Load JS is 127 kB.
 - Bearer JWTs require a live `auth.sessions` row, public chain reads time out,
-  concurrent reads stay deduplicated after caller timeout, production uses a
+  concurrent reads stay deduplicated within a bounded generation and hung
+  generations can be replaced, production uses a
   least-privileged `gloam_api` role, and accepted results require observed
   network, contract address, and application observation time.
+- Post-merge security follow-up fixes keep legacy demo proving on the pinned
+  local CLI with an allowlisted environment and explicit loopback guards;
+  wallet cancellation is rechecked before submission; bound proof retries stay
+  memory-only; production transport is HTTPS-only; and Compact source,
+  bindings, compiler, and ignored proof assets are tied by a tracked manifest.
 - This is a technically validated local MVP. Customer willingness to pay and
   an independent proptech pilot remain unvalidated.
 
@@ -100,6 +107,11 @@ Prohibited claims:
 - No legal, tenant-screening, credit-approval, or document-replacement claim.
 - No claim that the holder-token sandbox endpoint is a real issuer or payroll
   authentication boundary.
+- No claim that current RLS provides database-enforced multi-tenant isolation;
+  repository membership predicates own isolation for the one-organization
+  pilot.
+- No chain-finality claim until preprod completion verifies the transaction and
+  exact contract state at its finalized block hash.
 
 Historical localnet results for earlier contract semantics do not validate
 Contract V1.1 and must not be reused as current evidence.
@@ -124,12 +136,15 @@ localnet route is dev-only and refuses any network except `undeployed`.
 - Compile generated bindings after Compact changes; never patch generated
   contract files by hand.
 - On Windows, `pnpm --filter @gloam/contract compact` uses `COMPACT_BIN` when
-  provided or invokes `compact` through WSL.
+  provided or selects the managed metadata version through
+  `compact compile +<version>` in WSL.
 - `packages/domain` stays framework-free.
 - `packages/contract` does not depend on app frameworks.
 - `apps/api` is a modular issuer and verification service; it must not prove for
   holders or trust browser-submitted verification outcomes.
 - `/demo` tooling must not leak into the Sprint 2/3 product boundary.
+- Production product proof mode defaults to `disabled`; `wallet` requires the
+  strict artifact/configuration build, and `localnet` is development-only.
 
 Current gates:
 
@@ -138,6 +153,7 @@ pnpm --filter @gloam/domain test
 pnpm --filter @gloam/contract test
 pnpm --filter @gloam/api test
 pnpm test:tooling
+pnpm midnight:artifact-preflight
 pnpm supabase:test
 pnpm supabase:e2e
 pnpm mvp:localnet:e2e

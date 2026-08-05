@@ -4,7 +4,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ensureCompactArtifacts, missingCompactArtifacts } from './compact-assets.mjs';
 import { cleanSensitiveE2eArtifacts } from './e2e-artifacts.mjs';
 import { buildApiServerEnv, buildWebServerEnv } from './e2e-server-env.mjs';
 import { midnightWalletInvocation } from './midnight-wallet-cli.mjs';
@@ -15,14 +14,14 @@ const scriptPath = fileURLToPath(import.meta.url);
 const root = resolve(dirname(scriptPath), '..');
 const apiMain = join(root, 'apps', 'api', 'dist', 'main.js');
 const localEnvPath = join(root, '.env.local');
-const managedCredentialDir = join(root, 'packages', 'contract', 'src', 'managed', 'credential');
 
 export function redactSecrets(value) {
   return String(value ?? '')
     .replace(/#token=[A-Za-z0-9._~-]+/gi, '#token=[REDACTED]')
     .replace(/%23token%3D[A-Za-z0-9._~%-]+/gi, '%23token%3D[REDACTED]')
     .replace(/(authorization\s*:\s*holder\s+)[^\s,;"']+/gi, '$1[REDACTED]')
-    .replace(/("holderUrl"\s*:\s*"[^"#]*#token=)[^"]+/gi, '$1[REDACTED]');
+    .replace(/("holderUrl"\s*:\s*"[^"#]*#token=)[^"]+/gi, '$1[REDACTED]')
+    .replace(/\b[A-Za-z0-9_-]{43}\b/g, '[REDACTED_HOLDER_TOKEN]');
 }
 
 export function parseDotEnvText(text) {
@@ -279,15 +278,10 @@ export async function main() {
   let webProcess;
 
   try {
-    const missingArtifacts = missingCompactArtifacts(managedCredentialDir);
-    if (missingArtifacts.length > 0) {
-      phase(`Compiling missing ignored Compact assets: ${missingArtifacts.join(', ')}.`);
-      await ensureCompactArtifacts(managedCredentialDir, () =>
-        runPnpm(['contract:compile'], {}, {
-          timeoutMs: positiveTimeout(process.env.GLOAM_COMPACT_COMPILE_TIMEOUT_MS, 600_000),
-        }),
-      );
-    }
+    phase('Recompiling Compact and refreshing the artifact manifest.');
+    await runPnpm(['contract:compile'], {}, {
+      timeoutMs: positiveTimeout(process.env.GLOAM_COMPACT_COMPILE_TIMEOUT_MS, 600_000),
+    });
 
     phase('Building domain, contract and API prerequisites.');
     await runPnpm([

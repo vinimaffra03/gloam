@@ -97,6 +97,7 @@ pnpm test:tooling
 pnpm --filter @gloam/contract test
 pnpm verify
 pnpm midnight:artifact-preflight
+pnpm --filter @gloam/web build:wallet
 pnpm supabase:test
 pnpm supabase:e2e
 pnpm mvp:localnet:e2e
@@ -109,16 +110,23 @@ pnpm --filter @gloam/contract test:compile
 ```
 
 The compile script is Windows-safe and requires the exact compiler version in
-the managed metadata (`0.31.0` today). It uses `COMPACT_BIN` when set, invokes
-`compact` directly on non-Windows systems, and otherwise maps the working
-directory into WSL and runs the compiler there. The generated contract must not
-be hand-edited. Ignored proof keys/ZKIR are compiled on demand by the full
-localnet harness and checked by `pnpm midnight:artifact-preflight`.
+the managed metadata (`0.31.0` today). It uses `COMPACT_BIN` when set; otherwise
+it asks the Compact toolchain manager for `compact compile +0.31.0`, directly on
+non-Windows systems or through WSL on Windows. The generated contract must not
+be hand-edited. Ignored proof keys/ZKIR are always recompiled by the full
+product localnet harness. `packages/contract/compact-artifacts.manifest.json`
+tracks hashes for the Compact source, generated bindings, compiler version, and
+expected proof assets. `pnpm localnet:e2e` and
+`pnpm midnight:artifact-preflight` fail when local generated material does not
+match that manifest. The common web build does not claim wallet readiness; the
+strict `build:wallet` command requires and copies only verified assets.
 
 Local proof tooling executes the pinned `midnight-wallet-cli@0.4.1` package
 through Node with an allowlisted child environment. It never downloads
-`@latest` during a proof. The local Supabase stack uses ports `44321-44324` to
-avoid Windows/Hyper-V dynamic exclusions around the usual `5432x` range.
+`@latest` during a proof. Legacy `/demo` holder routes additionally require an
+explicit development flag, `undeployed`, and a loopback same-origin request.
+The local Supabase stack uses ports `44321-44324` to avoid Windows/Hyper-V
+dynamic exclusions around the usual `5432x` range.
 
 Behavior changes start with a failing domain or contract test. Keep
 `packages/domain` framework-free, keep proving out of the issuer API, and run a

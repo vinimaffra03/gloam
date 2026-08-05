@@ -54,7 +54,8 @@ The Sprint 3 `PublicClaimReader` port and Midnight infrastructure adapter:
   `validUntil`, and `providerId`;
 - reject at `now >= validUntil` using server wall-clock time;
 - require the provider to remain registered; and
-- cap and deduplicate indexer reads; and
+- cap and deduplicate indexer reads, expiring a hung generation after twice the
+  caller timeout so a later retry can replace it; and
 - atomically persist the public result, observed network/contract/time, event,
   and terminal `verified` state.
 
@@ -88,6 +89,23 @@ preflight. The dev-only local proof route is same-origin, single-flight,
 `undeployed`-only, time-bounded, and executes pinned local tooling with an
 allowlisted environment.
 
+After claim-key binding, a transient proof failure may retain the secret,
+attestation, and proof client only in the open page's memory. `Retry proof`
+reuses the same request claim. Success, explicit cancellation, navigation, and
+unmount dispose the client and zero the secret. A reopened link has no such
+private state and never claims that a transaction was submitted.
+
+Product proof modes are explicit: `disabled`, development-only `localnet`, or
+`wallet`. Production defaults to `disabled`. Wallet builds require public chain
+configuration plus a hash-verified Compact artifact manifest; the common CI
+build does not imply Lace/preprod readiness.
+
+The private schema's RLS policies restrict access to the least-privileged API
+capability role. They do not yet provide tenant-context row filtering for that
+shared role. In the one-organization pilot, organization isolation is enforced
+by authenticated membership and repository predicates. Tenant-context RLS is
+a mandatory gate before multi-organization operation.
+
 ## TDD And Generated Code
 
 - Begin a behavior change with a failing test in the owning package.
@@ -101,11 +119,13 @@ allowlisted environment.
 pnpm --filter @gloam/contract test:compile
 ```
 
-The compile wrapper runs `COMPACT_BIN` when configured, runs `compact` directly
-off Windows, and otherwise maps the checkout into WSL and invokes `compact`
-there. It rejects versions other than the one recorded in managed metadata.
-Ignored proof assets are checked explicitly and generated on demand by the full
-localnet harness.
+The compile wrapper runs the exact compiler at `COMPACT_BIN` when configured.
+Otherwise it selects the version recorded in managed metadata through
+`compact compile +<version>`, directly off Windows or through WSL on Windows.
+It rejects output from any other compiler version.
+Ignored proof assets are checked against the tracked source/bindings/artifact
+manifest. The full product localnet harness always recompiles before deploy;
+the smaller localnet harness refuses stale generated material.
 
 ## Validation Gates
 
@@ -119,13 +139,20 @@ localnet harness.
 - Sprint 3 full product localnet: green on 2026-07-19 through
   `pnpm mvp:localnet:e2e`, including three requests, one anonymous real proof,
   API-owned exact claim read, atomic verification, and desktop/mobile QA.
-- Sprint 3.1: 115 web tests, 55 API unit tests, 11 real Postgres integration
-  tests, 24 tooling tests, and 21 desktop/mobile Playwright cases passed. One
+- Post-review gate: 128 web tests, 57 API non-Postgres tests, 11 real Postgres
+  integration tests, 27 tooling tests, and 21 desktop/mobile Playwright cases
+  passed on Node `22.23.1`. One
   separate product localnet Playwright journey passed with a real proof; see
   `SPRINT3_1_QA.md`.
 - Preprod: address derivation passes; wallet sync hits the controlled 1800 MB
   heap guard, so deploy/read remain blocked and unverified.
 - Lace live flow: blocked/unverified.
+
+Public preprod acceptance additionally requires a transaction ID as an
+untrusted locator, finalized transaction data from `watchForTxData`, and an
+exact contract/provider read at that finalized block hash. Until transaction
+and block provenance are persisted and checked, API observation time is not a
+finality claim.
 
 The localnet E2E asserts exact claim metadata, not a greater-than-or-equal
 threshold or historical holder state. Rerun it after every contract or binding

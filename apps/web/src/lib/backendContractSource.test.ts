@@ -9,6 +9,7 @@ const lace = readFileSync(join(__dirname, 'laceBackend.ts'), 'utf8');
 const devHolder = readFileSync(join(webRoot, 'src', 'server', 'devHolder.ts'), 'utf8');
 const attestRoute = readFileSync(join(webRoot, 'src', 'app', 'api', 'dev-holder', 'attest', 'route.ts'), 'utf8');
 const proveRoute = readFileSync(join(webRoot, 'src', 'app', 'api', 'dev-holder', 'prove', 'route.ts'), 'utf8');
+const verifyRoute = readFileSync(join(webRoot, 'src', 'app', 'api', 'dev-holder', 'verify', 'route.ts'), 'utf8');
 
 describe('demo-only Contract V1.1 seam', () => {
   it('marks CredentialBackend as demo-only and contains no PIN or holder-key API', () => {
@@ -34,6 +35,12 @@ describe('demo-only Contract V1.1 seam', () => {
     expect(proveRoute).toContain('thresholdMinor');
     expect(attestRoute).not.toMatch(/\bpin\b/i);
     expect(proveRoute).not.toMatch(/\bpin\b/i);
+    expect(attestRoute).toContain('assertDevHolderRequestAllowed');
+    expect(proveRoute).toContain('assertDevHolderRequestAllowed');
+    expect(verifyRoute).toContain('assertDevHolderRequestAllowed');
+    expect(devHolder).not.toContain('midnight-wallet-cli@latest');
+    expect(devHolder).not.toContain('env: { ...process.env, ...env }');
+    expect(proveRoute).not.toContain('err.details');
   });
 
   it('keeps the verifier portal and Sprint 3 holder proof as separate route surfaces', () => {

@@ -12,7 +12,7 @@ function isFile(path) {
   return existsSync(path) && statSync(path).isFile();
 }
 
-function proofCircuitNames(managedDir) {
+export function proofCircuitNames(managedDir) {
   const metadataPath = join(managedDir, 'compiler', 'contract-info.json');
   if (!isFile(metadataPath)) return null;
   const metadata = JSON.parse(readFileSync(metadataPath, 'utf8'));
@@ -24,18 +24,18 @@ function proofCircuitNames(managedDir) {
     .map((circuit) => circuit.name);
 }
 
-export function missingCompactArtifacts(managedDir) {
+export function requiredCompactArtifactPaths(managedDir) {
   const circuitNames = proofCircuitNames(managedDir);
-  if (circuitNames === null) return ['compiler/contract-info.json'];
+  if (circuitNames === null) return [];
+  return circuitNames.flatMap((circuitName) =>
+    artifactKinds.map(([directory, extension]) => `${directory}/${circuitName}.${extension}`),
+  );
+}
 
-  const missing = [];
-  for (const circuitName of circuitNames) {
-    for (const [directory, extension] of artifactKinds) {
-      const relativePath = `${directory}/${circuitName}.${extension}`;
-      if (!isFile(join(managedDir, ...relativePath.split('/')))) missing.push(relativePath);
-    }
-  }
-  return missing;
+export function missingCompactArtifacts(managedDir) {
+  if (proofCircuitNames(managedDir) === null) return ['compiler/contract-info.json'];
+  return requiredCompactArtifactPaths(managedDir)
+    .filter((relativePath) => !isFile(join(managedDir, ...relativePath.split('/'))));
 }
 
 export async function ensureCompactArtifacts(managedDir, compile) {

@@ -10,6 +10,7 @@ import { buildApiServerEnv, discoverLocalSupabaseEnv } from './e2e-server-env.mj
 import { minimalChildEnv } from './process-env.mjs';
 import { submitWithReplayCheck } from './replay-check.mjs';
 import { redactWitnessOutput, safeWitnessFailureOutput } from './witness-redaction.mjs';
+import { assertCompactArtifactManifest } from './compact-artifact-manifest.mjs';
 
 const scriptPath = fileURLToPath(import.meta.url);
 const root = join(dirname(scriptPath), '..');
@@ -18,6 +19,8 @@ const apiMain = join(root, 'apps', 'api', 'dist', 'main.js');
 const envFile = join(root, '.env.local');
 const defaultSecretFile = join(homedir(), '.midnight', 'gloam-user-secret.hex');
 let activeWitnessEnv = {};
+
+assertCompactArtifactManifest(root);
 
 function capOutput(text, max = 1600) {
   const value = (text ?? '').trim();

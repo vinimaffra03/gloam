@@ -17,12 +17,14 @@ async function exists(path: string): Promise<boolean> {
 }
 
 test('redacts private links, fragments, hashes, authorization and auth storage', () => {
+  const bareHolderToken = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcDE';
   const secrets = [
     'fake-magic-secret',
     'fake-holder-secret',
     '0123456789abcdef'.repeat(4),
     'fake-access-token',
     'fake-refresh-token',
+    bareHolderToken,
   ];
   const unsafe = [
     `http://127.0.0.1:44321/auth/v1/verify?token=${secrets[0]}&type=magiclink`,
@@ -31,6 +33,7 @@ test('redacts private links, fragments, hashes, authorization and auth storage',
     `Authorization: Holder ${secrets[1]}`,
     'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.fake.signature',
     `{"access_token":"${secrets[3]}","refresh_token":"${secrets[4]}"}`,
+    bareHolderToken,
   ].join('\n');
 
   const redacted = redactSensitiveText(unsafe);
